@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+using Vintagestory;
+using Vintagestory.API.Common;
+using Vintagestory.Common;
+
+namespace Delightful.StoryTest;
+
+public class ServerOptions {
+  /// <summary>
+  /// <para>Paths that contain an assets folder. The server will try to load the
+  /// assets in these folders, if the filter allows it too.</para>
+  ///
+  /// <para>If this is null, ResolvePaths will try to guess the folders in a few
+  /// ways.
+  /// 1. The ASSET_ORIGINS environmental variable, if set.
+  /// 2. Parent directories of all loaded assemblies that contain a resources or
+  /// an assets folder. Only some parent directories are searched, based on how
+  /// most mod build systems origanize their bin directory within a solution.
+  /// </para>
+  /// </summary>
+  public string[] AssetOrigins = null;
+
+  /// <summary>
+  /// Base names (filenames without the directory) of block json files that are
+  /// allowed to be loaded. The DisallowByDefault variable controls what happens
+  /// when this is null.
+  /// </summary>
+  public HashSet<string> AllowedBlockFiles = null;
+  /// <summary>
+  /// Base names (filenames without the directory) of item json files that are
+  /// allowed to be loaded. The DisallowByDefault variable controls what happens
+  /// when this is null.
+  /// </summary>
+  public HashSet<string> AllowedItemFiles = null;
+
+  /// <summary>
+  /// Base names (filenames without the directory) of allowed json files for
+  /// asset categories that do not have a more specific variable. The
+  /// DisallowByDefault variable controls what happens when this is null.
+  /// </summary>
+  public Dictionary<AssetCategory, HashSet<string>> OtherAllowedAssetFiles = [];
+
+  /// <summary>
+  /// Controls what happens when the allowed hashset for some asset category is
+  /// null. When DisallowByDefault is true, null is treated as an empty hash
+  /// set. When DisallowByDefault is false, null is treated as allow everything.
+  /// DisallowByDefault defaults to true to speed up the unit test boot time.
+  /// DisallowByDefault is always treated as false for the worldproperties and
+  /// config categories.
+  /// </summary>
+  public bool DisallowByDefault = true;
+
+  /// <summary>
+  /// Replacement Logger. Set this to null to rely on the default logging which
+  /// writes to files.
+  /// </summary>
+  public Logger Logger = new NullLogger();
+
+  public string[] ResolvePaths() {
+    return AssetOrigins ?? GetDefaultAssetOrigins();
+  }
+
+  public Dictionary<AssetCategory, HashSet<string>> ResolveAllowLists() {
+    Dictionary<AssetCategory, HashSet<string>> result =
+        OtherAllowedAssetFiles.ToDictionary();
+    result[AssetCategory.blocktypes] = AllowedBlockFiles;
+    result[AssetCategory.itemtypes] = AllowedItemFiles;
+    // Iterating a dictionary while removing elements is safe in .NET 3.0+.
+    foreach (KeyValuePair<AssetCategory, HashSet<string>> entry in result) {
+      if (entry.Value is null) {
+        result.Remove(entry.Key);
+      }
+    }
+    if (DisallowByDefault) {
+      foreach (AssetCategory category in AssetCategory.categories.Values) {
+        if (!result.ContainsKey(category) &&
+            category != AssetCategory.worldproperties &&
+            category != AssetCategory.config) {
+          // Match nothing
+          result.Add(category, []);
+        }
+      }
+    }
+    return result;
+  }
+
+  static private string[] GetDefaultAssetOrigins() {
+    string env = Environment.GetEnvironmentVariable("ASSET_ORIGINS");
+    if (env != null) {
+      return env.Split(Path.PathSeparator,
+                       StringSplitOptions.RemoveEmptyEntries |
+                           StringSplitOptions.TrimEntries);
+    }
+
+    HashSet<string> candidates =
+        [..AppDomain.CurrentDomain.GetAssemblies().SelectMany<Assembly, string>(
+            assembly => GetModSearchPaths(assembly.Location))];
+    List<string> result = [];
+    foreach (string candidate in candidates) {
+      string assetsPath = Path.Combine(candidate, "assets");
+      if (Directory.Exists(assetsPath)) {
+        result.Add(candidate);
+      }
+    }
+    return [..result];
+  }
+
+  static internal IEnumerable<string> GetModSearchPaths(string assemblyPath) {
+    string dir = Path.GetDirectoryName(assemblyPath);
+    yield return dir;
+    if (Path.GetFileName(dir).StartsWith("net")) {
+      dir = Path.GetDirectoryName(dir);
+      yield return dir;
+    } else if (Path.GetFileName(dir) == "mod") {
+      // Example: modname/bin/Debug/Mods/mod/modname.dll
+      dir = Path.GetDirectoryName(dir);
+      if (Path.GetFileName(dir) != "Mods") {
+        yield break;
+      }
+      dir = Path.GetDirectoryName(dir);
+    }
+
+    if (!(new string[] { "Debug", "Release" })
+             .Contains(Path.GetFileName(dir))) {
+      yield break;
+    }
+    dir = Path.GetDirectoryName(dir);
+    yield return dir;
+
+    if (Path.GetFileName(dir) != "bin") {
+      yield break;
+    }
+    dir = Path.GetDirectoryName(dir);
+    yield return dir;
+    yield return Path.Combine(dir, "resources");
+
+    // go up beyond the src/test directory
+    dir = Path.GetDirectoryName(dir);
+    yield return dir;
+    yield return Path.Combine(dir, "resources");
+  }
+}

@@ -1,0 +1,66 @@
+<Project Sdk="MSTest.Sdk/4.5.3">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <IsPackable>false</IsPackable>
+    <!-- DotRush needs this set to find the unit tests. -->
+    <IsTestProject>true</IsTestProject>
+    <!-- VSTest is the legacy test runner. The current runner is MTP, but C# Dev
+    Tools (and many other VS Code extensions) do not support MTP. So use VSTest
+    instead. See:
+    https://github.com/jakubkozera/vsc-csharp-dev-tools/issues/299
+     -->
+    <UseVSTest>true</UseVSTest>
+
+    <!-- Give the assembly a unique name so that storytest.csproj can grant access to its internal methods. The default assembly name of test is too generic. If storytest.csproj used it, the access would be granted too broadly. -->
+    <AssemblyName>Delightful.StoryTest.Tests</AssemblyName>
+    <!-- Mark the source directory as the root of the namespace, to prevent
+    build warnings on the namespace statements in the cs files. -->
+    <RootNamespace>Delightful.StoryTest.Test</RootNamespace>
+
+    <!-- Use symlinks if possible to reduce disk usage. -->
+    <CreateSymbolicLinksForCopyLocalIfPossible>true</CreateSymbolicLinksForCopyLocalIfPossible>
+    <!-- Coverlet requires the VS libraries in the same directory as the
+    project mod. The project mod purposely avoided copying them to its output
+    directory. Adding the VS paths to the AssemblySearchPaths will let the
+    msbuild's RAR find the transitive dependencies of the project mod and copy them
+    into the test output directory. -->
+    <AssemblySearchPaths>
+      $(AssemblySearchPaths);$(VINTAGE_STORY);$(VINTAGE_STORY)/Lib;$(VINTAGE_STORY)/Mods</AssemblySearchPaths>
+  </PropertyGroup>
+
+  <!-- Replace TestClass with PrefixTestClass, only when the tests are run from
+  the command line. Use regular TestClass when they are run through VS Code,
+  because PrefixTestClass confuses C# Dev Tools. -->
+  <ItemGroup Condition="'$(VSCODE_PID)' == ''">
+    <Using Include="PrefixClassName.MsTest.PrefixTestClassAttribute"
+      Alias="TestClassAttribute" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- This global using statement is necessary for C# Dev Tools to see the
+    unit tests. -->
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="PrefixClassName.MsTest" />
+
+    <!-- All of the VintageStory references should be CopyLocal=true (no
+    private=false) in case the project dll also depends on them. Otherwise RAR
+    would be blocked from copying them (plus any of their dependencies), which
+    would break the code coverage reports. -->
+    <Reference Include="VintagestoryAPI">
+      <HintPath>$(VINTAGE_STORY)/VintagestoryAPI.dll</HintPath>
+    </Reference>
+    <Reference Include="VintagestoryLib">
+      <HintPath>$(VINTAGE_STORY)/VintagestoryLib.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../src/storytest.csproj">
+      <Targets>Build</Targets>
+    </ProjectReference>
+  </ItemGroup>
+</Project>
