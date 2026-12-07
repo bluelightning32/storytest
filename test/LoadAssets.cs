@@ -9,12 +9,11 @@ public class LoadAssets {
   [TestMethod]
   public void VSItemsFiltered() {
     ServerOptions allowFruit = new() { AllowedItemFiles = ["fruit.json"] };
-    using TestServer onlyFruit = ServerApiWithAssets.Create(allowFruit);
+    using TestServer onlyFruit = new(allowFruit);
 
     ServerOptions allowFirestarter =
         new() { AllowedItemFiles = ["firestarter.json"] };
-    using TestServer onlyFirestarter =
-        ServerApiWithAssets.Create(allowFirestarter);
+    using TestServer onlyFirestarter = new(allowFirestarter);
 
     Item pineapple =
         onlyFruit.World.GetItem(new AssetLocation("game:fruit-pineapple"));
@@ -33,7 +32,7 @@ public class LoadAssets {
     ServerOptions allowBowl = new() {
       AllowedBlockFiles = ["bowl-meal.json"],
     };
-    using TestServer onlyBowl = ServerApiWithAssets.Create(allowBowl);
+    using TestServer onlyBowl = new(allowBowl);
 
     ServerOptions allowEgg = new() {
       AllowedBlockFiles =
@@ -41,7 +40,7 @@ public class LoadAssets {
             "egg.json",
           ],
     };
-    using TestServer onlyEgg = ServerApiWithAssets.Create(allowEgg);
+    using TestServer onlyEgg = new(allowEgg);
 
     Assert.IsNotNull(
         onlyBowl.World.GetBlock(new AssetLocation("game:bowl-blue-meal")));
@@ -54,7 +53,7 @@ public class LoadAssets {
 
   [TestMethod]
   public void CanAddPlayers() {
-    using TestServer server = ServerApiWithAssets.Create(new());
+    using TestServer server = new();
     ServerPlayer player1 = server.GetOrAddPlayer("fake-name-1", "fake-uid-1");
     Assert.AreEqual(server.GetOrAddPlayer("fake-name-1", "fake-uid-1"),
                     player1);
@@ -65,7 +64,7 @@ public class LoadAssets {
 
   [TestMethod]
   public void LangFallback() {
-    using TestServer server = ServerApiWithAssets.Create(new());
+    using TestServer server = new();
 
     // Loading the translation files was skipped. Verify that translation
     // fallback works: keys return themselves.
@@ -78,7 +77,7 @@ public class LoadAssets {
 
   [TestMethod]
   public void NotShuttingDown() {
-    using TestServer server = ServerApiWithAssets.Create(new());
+    using TestServer server = new();
 
     // This verifies that server.Server.exitState was initialized.
     Assert.IsFalse(server.Api.Server.IsShuttingDown);
