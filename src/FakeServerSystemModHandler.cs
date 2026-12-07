@@ -16,17 +16,38 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
   private readonly ServerMain _server;
   private readonly ServerOptions _options;
   private readonly string _vsPath;
+  public Action OnLoadAssetsDone = null;
 
-  public ModLoader Loader { get; private set; }
+  private static readonly Type BaseType = typeof(ServerSystemModHandler);
 
-  private FakeServerSystemModHandler(ServerMain server, ServerOptions options, string vsPath) : base(server) {
+  public ModLoader Loader {
+    get {
+      FieldInfo systemsField = BaseType.GetField(
+          "loader", BindingFlags.Instance | BindingFlags.NonPublic);
+      return (ModLoader)systemsField.GetValue(this);
+    }
+  private
+    set {
+      FieldInfo systemsField = BaseType.GetField(
+          "loader", BindingFlags.Instance | BindingFlags.NonPublic);
+      systemsField.SetValue(this, value);
+    }
+  }
+
+  private FakeServerSystemModHandler(ServerMain server, ServerOptions options,
+                                     string vsPath)
+      : base(server) {
     _server = server;
     _options = options;
     _vsPath = vsPath;
   }
 
-  public static FakeServerSystemModHandler Install(ServerMain server, ServerOptions options, string vsPath) {
-    // Constructing a ServerSystemModHandler (including a FakeServerSystemModHandler) sets server.Api. If server.Api is already non-null, restore the old value after constructing the FakeServerSystemModHandler.
+  public static FakeServerSystemModHandler
+  Install(ServerMain server, ServerOptions options, string vsPath) {
+    // Constructing a ServerSystemModHandler (including a
+    // FakeServerSystemModHandler) sets server.Api. If server.Api is already
+    // non-null, restore the old value after constructing the
+    // FakeServerSystemModHandler.
     ServerCoreAPI originalApi = (ServerCoreAPI)server.Api;
     FakeServerSystemModHandler result = new(server, options, vsPath);
     if (originalApi is not null) {
@@ -76,8 +97,8 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
       ModInfoAttribute info =
           modType.Assembly.GetCustomAttribute<ModInfoAttribute>();
 
-      ModContainer modContainer =
-          new(new FileInfo(modType.Assembly.Location), _server.Api.Logger, true);
+      ModContainer modContainer = new(new FileInfo(modType.Assembly.Location),
+                                      _server.Api.Logger, true);
       object[] args =
           [info, new List<Vintagestory.API.Common.ModDependency>(), null];
       ModInfo modInfo =
@@ -117,8 +138,9 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     Loader.RunModPhase(ModRunPhase.Start);
 
     for (int i = 0; i < _server.AssetManager.CustomModOrigins.Count; ++i) {
-      _server.AssetManager.CustomModOrigins[i] = new FilterOrigin(
-          _server.AssetManager.CustomModOrigins[i], _options.ResolveAllowLists());
+      _server.AssetManager.CustomModOrigins[i] =
+          new FilterOrigin(_server.AssetManager.CustomModOrigins[i],
+                           _options.ResolveAllowLists());
     }
     foreach (string path in _options.ResolvePaths()) {
       _server.AssetManager.CustomAppOrigins.Add(new FolderOrigin(path));
@@ -126,6 +148,7 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     _server.AssetManager.AddExternalAssets(_server.Api.Logger, Loader);
 
     Loader.RunModPhase(ModRunPhase.AssetsLoaded);
+    OnLoadAssetsDone?.Invoke();
   }
 
   private static bool AssemblyHasModInfoAttribute(string path) {

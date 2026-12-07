@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 
 using Mono.Cecil;
@@ -21,6 +22,20 @@ public class TestServer : IDisposable {
 
   public ICoreServerAPI Api => (ICoreServerAPI)Server.Api;
 
+  public ServerSystem[] Systems {
+    get {
+      FieldInfo systemsField = Server.GetType().GetField(
+          "Systems", BindingFlags.Instance | BindingFlags.NonPublic);
+      return (ServerSystem[])systemsField.GetValue(Server);
+    }
+  private
+    set {
+      FieldInfo systemsField = Server.GetType().GetField(
+          "Systems", BindingFlags.Instance | BindingFlags.NonPublic);
+      systemsField.SetValue(Server, value);
+    }
+  }
+
   public TestServer() : this(new ServerOptions()) {}
 
   public TestServer(ServerOptions options) {
@@ -39,12 +54,21 @@ public class TestServer : IDisposable {
     StartServerArgs serverArgs = new();
     string[] rawArgs = [];
     ServerProgramArgs programArgs = new();
-    Server = new(serverArgs, rawArgs, programArgs,
-                 false) {// This would normally be set by ServerProgram.Main.
-                         exitState = new GameExitState()
-    };
+    Server =
+        new(serverArgs, rawArgs, programArgs,
+            false) {// This would normally be set by ServerProgram.Main.
+                    exitState = new GameExitState(), ReducedServerThreads = true
+        };
+
+    // This is normally called by ServerProgram.Main.
+    FakeMain(vsPath);
 
     FakeLaunch(vsPath);
+  }
+
+  private void FakeMain(string vsPath) {
+    TyronThreadPool.Inst.Logger = Options.Logger;
+    Lang.PreLoad(Options.Logger, Path.Combine(vsPath, "assets"));
   }
 
   public void Dispose() {
@@ -92,33 +116,42 @@ public class TestServer : IDisposable {
   /// </summary>
   /// <param name="vsPath"></param>
   private void FakeLaunch(string vsPath) {
-    // This creates a ServerCoreAPI and sets server.api.
-    _ = new ServerSystemModHandler(Server);
-    ServerCoreAPI api = (ServerCoreAPI)Server.Api;
+    FakeServerSystemHeartbeat heartBeat =
+        FakeServerSystemHeartbeat.Install(Server);
+    heartBeat.OnInitialize += () => OnInitialize(vsPath);
 
-    Server.ModEventManager = new ServerEventManager(Server);
-    Server.EventManager =
-        new CoreServerEventManager(Server, Server.ModEventManager);
-    Server.PlayerDataManager = new(Server) { PlayerDataByUid = [] };
+    Server.Launch();
+  }
 
-    Server.AssetManager =
-        new AssetManager(GamePaths.AssetsPath, EnumAppSide.Server);
-    Server.AssetManager.InitAndLoadBaseAssets(api.Logger);
+  private void OnInitialize(string vsPath) {
+    // OnInitialize is called while ServerMain.EnterRunPhase is in the middle of
+    // calling OnBeginInitialization on every system. EnterRunPhase saves the
+    // list of systems before iterating through them. So to prevent the
+    // remaining systems from getting OnBeginInitialization called, replace all
+    // of the entries with no-op systems. To prevent the systems from getting
+    // called on the next phase, replace the array.
+    ServerSystem[] originalSystems = Systems;
+    for (int i = 0; i < originalSystems.Length; ++i) {
+      originalSystems[i] = new NoOpServerSystem(Server);
+    }
+    FakeServerSystemModHandler fakeModHandler =
+        FakeServerSystemModHandler.Install(Server, Options, vsPath);
+    fakeModHandler.OnLoadAssetsDone += OnLoadAssetsDone;
+    Systems = [fakeModHandler];
 
-    Lang.Load(api.Logger, Server.AssetManager);
+    // Usually done by ServerSystemLoadConfig.OnBeginConfiguration
     Server.Config = new();
     Server.Config.InitializeRoles();
 
-    // Usually set by ServerSystemLoadAndSaveGame
+    // Usually set by ServerSystemLoadAndSaveGame.OnBeginConfiguration
     SaveGame saveGame = SaveGame.CreateNew(Server.Config);
     FieldInfo saveGameDataField = Server.GetType().GetField(
         "SaveGameData", BindingFlags.Instance | BindingFlags.NonPublic);
     saveGameDataField.SetValue(Server, saveGame);
+  }
 
-    FakeServerSystemModHandler fakeModHandler = FakeServerSystemModHandler.Install(Server, Options, vsPath);
-    fakeModHandler.OnLoadAssets();
-    fakeModHandler.Loader.RunModPhase(ModRunPhase.AssetsFinalize);
-
+  private void OnLoadAssetsDone() {
+    ServerCoreAPI api = (ServerCoreAPI)Server.Api;
     // OnLoadedNative is usually called by ServerSystemBlockSimulation, but this
     // simplified server does not start that.
     foreach (Item item in Server.World.Items) {
