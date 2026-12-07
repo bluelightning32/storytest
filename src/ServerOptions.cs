@@ -111,6 +111,12 @@ public class ServerOptions {
   }
 
   static internal IEnumerable<string> GetModSearchPaths(string assemblyPath) {
+    if (assemblyPath.Length == 0) {
+      // Some assemblies such as HarmonySharedState do not have a location.
+      // Since it is created by Mono.Cecil instead of System.Reflection.Emit,
+      // its IsDynamic is also false.
+      yield break;
+    }
     string dir = Path.GetDirectoryName(assemblyPath);
     yield return dir;
     if (Path.GetFileName(dir).StartsWith("net")) {

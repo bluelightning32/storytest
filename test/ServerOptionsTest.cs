@@ -32,4 +32,9 @@ public class ServerOptionsTest {
     // The alchemy mod puts the original assets folder here.
     Assert.Contains(Path.Combine(repoPath, "resources"), searchPaths);
   }
+
+  [TestMethod]
+  public void GetModSearchPathsIgnoresEmpyString() {
+    Assert.IsEmpty(ServerOptions.GetModSearchPaths(""));
+  }
 }
