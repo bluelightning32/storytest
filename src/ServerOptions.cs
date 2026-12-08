@@ -7,6 +7,7 @@ using System.Reflection;
 using Vintagestory;
 using Vintagestory.API.Common;
 using Vintagestory.Common;
+using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
 
@@ -60,6 +61,21 @@ public class ServerOptions {
   /// writes to files.
   /// </summary>
   public Logger Logger = new NullLogger();
+
+  /// <summary>
+  /// Server systems allowed to start. Any system that inherits from a type in
+  /// this list is allowed to stay in the server. If a system matches both the
+  /// allowlist and denylist, then the allowlist wins.
+  /// </summary>
+  public List<Type> AllowSystems = [typeof(FakeServerSystemModHandler)];
+  /// <summary>
+  /// Server systems to disallow from starting. Any system that inherits from a
+  /// type in this list is removed from the server at start up. If a system
+  /// matches both the allowlist and denylist, then the allowlist wins. By
+  /// default, typeof(ServerSystem) is in the list to deny all systems by
+  /// default.
+  /// </summary>
+  public List<Type> DenySystems = [typeof(ServerSystem)];
 
   public string[] ResolvePaths() {
     return AssetOrigins ?? GetDefaultAssetOrigins();
@@ -149,5 +165,20 @@ public class ServerOptions {
     dir = Path.GetDirectoryName(dir);
     yield return dir;
     yield return Path.Combine(dir, "resources");
+  }
+
+  public bool IsServerSystemAllowed(Type systemType) {
+    foreach (Type allowed in AllowSystems) {
+      if (systemType == allowed || systemType.IsSubclassOf(allowed)) {
+        return true;
+      }
+    }
+    foreach (Type denied in DenySystems) {
+      if (systemType == denied || systemType.IsSubclassOf(denied)) {
+        return false;
+      }
+    }
+    // Types that match neither list are allowed.
+    return true;
   }
 }

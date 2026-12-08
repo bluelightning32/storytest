@@ -12,7 +12,7 @@ namespace Delightful.StoryTest;
 /// </summary>
 class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
 (server) {
-  public Action OnInitialize = null;
+  public Action BeginInitialization = null;
 
   public static FakeServerSystemHeartbeat Install(ServerMain server) {
     FakeServerSystemHeartbeat result = new(server);
@@ -23,7 +23,7 @@ class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
   }
 
   public override void OnBeginInitialization() {
-    OnInitialize?.Invoke();
+    BeginInitialization?.Invoke();
     base.OnBeginInitialization();
   }
 }

@@ -118,26 +118,35 @@ public class TestServer : IDisposable {
   private void FakeLaunch(string vsPath) {
     FakeServerSystemHeartbeat heartBeat =
         FakeServerSystemHeartbeat.Install(Server);
-    heartBeat.OnInitialize += () => OnInitialize(vsPath);
+    heartBeat.BeginInitialization += () => OnBeginInitialization(vsPath);
 
     Server.Launch();
   }
 
-  private void OnInitialize(string vsPath) {
-    // OnInitialize is called while ServerMain.EnterRunPhase is in the middle of
-    // calling OnBeginInitialization on every system. EnterRunPhase saves the
-    // list of systems before iterating through them. So to prevent the
-    // remaining systems from getting OnBeginInitialization called, replace all
-    // of the entries with no-op systems. To prevent the systems from getting
-    // called on the next phase, replace the array.
+  private void OnBeginInitialization(string vsPath) {
     ServerSystem[] originalSystems = Systems;
+    List<ServerSystem> newSystems = [];
     for (int i = 0; i < originalSystems.Length; ++i) {
-      originalSystems[i] = new NoOpServerSystem(Server);
+      if (originalSystems[i].GetType() == typeof(ServerSystemModHandler)) {
+        FakeServerSystemModHandler fakeModHandler =
+            FakeServerSystemModHandler.Install(Server, Options, vsPath);
+        fakeModHandler.OnLoadAssetsDone += OnLoadAssetsDone;
+        originalSystems[i] = fakeModHandler;
+      }
+      if (Options.IsServerSystemAllowed(originalSystems[i].GetType())) {
+        newSystems.Add(originalSystems[i]);
+      } else {
+        // OnInitialize is called while ServerMain.EnterRunPhase is in the
+        // middle of calling OnBeginInitialization on every system.
+        // EnterRunPhase saves the list of systems before iterating through
+        // them. So to prevent the remaining systems from getting
+        // OnBeginInitialization called, replace all of the entries with no-op
+        // systems. To prevent the systems from getting called on the next
+        // phase, replace the array.
+        originalSystems[i] = new NoOpServerSystem(Server);
+      }
     }
-    FakeServerSystemModHandler fakeModHandler =
-        FakeServerSystemModHandler.Install(Server, Options, vsPath);
-    fakeModHandler.OnLoadAssetsDone += OnLoadAssetsDone;
-    Systems = [fakeModHandler];
+    Systems = [..newSystems];
 
     // Usually done by ServerSystemLoadConfig.OnBeginConfiguration
     Server.Config = new();
