@@ -181,4 +181,8 @@ public class ServerOptions {
     // Types that match neither list are allowed.
     return true;
   }
+
+  public void LogToTestContext() {
+    Logger = new TestContextLogger();
+  }
 }

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="MSTest.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
 
@@ -7,11 +7,18 @@
 
     <!-- Use symlinks if possible to reduce disk usage. -->
     <CreateSymbolicLinksForCopyLocalIfPossible>true</CreateSymbolicLinksForCopyLocalIfPossible>
+
+    <!-- Even though this library links against mstest, it does not contain unit tests. -->
+    <IsTestProject>false</IsTestProject>
+    <IsTestApplication>false</IsTestApplication>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Let the unit tests in test/ access the internal methods. -->
     <InternalsVisibleTo Include="Delightful.StoryTest.Tests" />
+
+    <!-- Even though this library links against mstest, it does not contain unit tests. -->
+    <ProjectCapability Remove="TestContainer" />
   
     <PackageReference Include="Mono.Cecil" />
 
