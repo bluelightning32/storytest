@@ -81,6 +81,9 @@ public class ServerOptions {
   /// </summary>
   public List<Type> DenySystems = [typeof(ServerSystem)];
 
+  public StartServerArgs ServerArgs =
+      new() { PlayStyle = "creativebuilding", WorldType = "superflat" };
+
   public string[] ResolvePaths() {
     return AssetOrigins ?? GetDefaultAssetOrigins();
   }

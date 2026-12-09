@@ -24,28 +24,34 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
     }
   }
 
-  public GameDatabase GameDatabase  {
+  public GameDatabase GameDatabase {
     get {
-      FieldInfo fieldInfo = typeof(ChunkServerThread).GetField(
-          "gameDatabase", BindingFlags.Instance | BindingFlags.NonPublic);
+      FieldInfo fieldInfo =
+          typeof(ChunkServerThread)
+              .GetField("gameDatabase",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
       return (GameDatabase)fieldInfo.GetValue(ChunkThread);
     }
     set {
-      FieldInfo fieldInfo = typeof(ChunkServerThread).GetField(
-          "gameDatabase", BindingFlags.Instance | BindingFlags.NonPublic);
+      FieldInfo fieldInfo =
+          typeof(ChunkServerThread)
+              .GetField("gameDatabase",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
       fieldInfo.SetValue(ChunkThread, value);
     }
   }
 
   public IGameDbConnection GameDatabaseConn {
     get {
-      FieldInfo fieldInfo = typeof(GameDatabase).GetField(
-          "conn", BindingFlags.Instance | BindingFlags.NonPublic);
-      return (IGameDbConnection )fieldInfo.GetValue(GameDatabase);
+      FieldInfo fieldInfo =
+          typeof(GameDatabase)
+              .GetField("conn", BindingFlags.Instance | BindingFlags.NonPublic);
+      return (IGameDbConnection)fieldInfo.GetValue(GameDatabase);
     }
     set {
-      FieldInfo fieldInfo = typeof(GameDatabase).GetField(
-          "conn", BindingFlags.Instance | BindingFlags.NonPublic);
+      FieldInfo fieldInfo =
+          typeof(GameDatabase)
+              .GetField("conn", BindingFlags.Instance | BindingFlags.NonPublic);
       fieldInfo.SetValue(GameDatabase, value);
     }
   }
@@ -54,11 +60,19 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
     GameDatabase = new GameDatabase(ServerMain.Logger);
     GameDatabaseConn = new FakeGameDbConnection();
 
+    Server.ModEventManager.OnWorldgenStartup += OnWorldgenStartup;
     LoadSaveGame();
   }
 
   private void LoadSaveGame() {
-    MethodInfo methodInfo = Real.GetType().GetMethod("LoadSaveGame", BindingFlags.Instance | BindingFlags.NonPublic);
+    MethodInfo methodInfo = Real.GetType().GetMethod(
+        "LoadSaveGame", BindingFlags.Instance | BindingFlags.NonPublic);
+    methodInfo.Invoke(Real, []);
+  }
+
+  private void OnWorldgenStartup() {
+    MethodInfo methodInfo = Real.GetType().GetMethod(
+        "OnWorldgenStartup", BindingFlags.Instance | BindingFlags.Public);
     methodInfo.Invoke(Real, []);
   }
 }

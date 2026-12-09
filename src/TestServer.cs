@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -47,21 +49,24 @@ public class TestServer : IDisposable {
 
     ServerMain.Logger = options.Logger;
 
-    StartServerArgs serverArgs = new();
     string[] rawArgs = [];
     ServerProgramArgs programArgs = new();
     Server =
-        new(serverArgs, rawArgs, programArgs,
+        new(options.ServerArgs, rawArgs, programArgs,
             false) {// This would normally be set by ServerProgram.Main.
                     exitState = new GameExitState(), ReducedServerThreads = true
         };
 
-    // This is normally called by ServerProgram.Main.
     FakeMain(vsPath);
 
     FakeLaunch(vsPath);
   }
 
+  /// <summary>
+  /// Simulates ServerProgram.Main
+  /// </summary>
+  /// <param name="vsPath"></param>
+  /// <returns></returns>
   private void FakeMain(string vsPath) {
     TyronThreadPool.Inst.Logger = Options.Logger;
     Lang.PreLoad(Options.Logger, Path.Combine(vsPath, "assets"));
@@ -187,5 +192,24 @@ public class TestServer : IDisposable {
             .GetMethod("WaitOnBuildServerAssetsPacket",
                        BindingFlags.Instance | BindingFlags.NonPublic);
     methodInfo.Invoke(Server, []);
+  }
+
+  /// <summary>
+  /// Keeps running the main thread tasks until a condition is true.
+  /// </summary>
+  /// <param name="timeoutMillis">how long to wait</param>
+  /// <param name="cond">the condition to check</param>
+  /// <returns>true if the condition was achieved before the timeout</returns>
+  public bool RunMainTasksUntil(int timeoutMillis, Func<bool> cond) {
+    Stopwatch watch = Stopwatch.StartNew();
+
+    while (watch.ElapsedMilliseconds < timeoutMillis) {
+      if (cond()) {
+        return true;
+      }
+      Thread.Sleep(1);
+      Server.ProcessMainThreadTasks();
+    }
+    return false;
   }
 }
