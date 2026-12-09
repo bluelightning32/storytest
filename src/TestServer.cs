@@ -68,6 +68,13 @@ public class TestServer : IDisposable {
   }
 
   public void Dispose() {
+    // ServerMain schedules BuildServerAssetsPacket on TyronThreadPool. The
+    // ServerMain Dispose method does not wait for the task to finish, and it
+    // nulls out the Logger field. When BuildServerAssetsPacket runs, it can try
+    // to access the null logger and throw an exception. To workaround this,
+    // wait for BuildServerAssetsPacket to finish before tearing down the
+    // server.
+    WaitOnBuildServerAssetsPacket();
     Server.Dispose();
     GC.SuppressFinalize(this);
   }
@@ -172,5 +179,13 @@ public class TestServer : IDisposable {
         "GameWorldCalendar", BindingFlags.Instance | BindingFlags.NonPublic);
     GameCalendar calendar = new(sunlight, 0, 1L);
     gameWorldCalendarField.SetValue(Server, calendar);
+  }
+
+  private void WaitOnBuildServerAssetsPacket() {
+    MethodInfo methodInfo =
+        typeof(ServerMain)
+            .GetMethod("WaitOnBuildServerAssetsPacket",
+                       BindingFlags.Instance | BindingFlags.NonPublic);
+    methodInfo.Invoke(Server, []);
   }
 }
