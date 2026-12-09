@@ -123,12 +123,7 @@ public class TestServer : IDisposable {
     ServerSystem[] originalSystems = Systems;
     List<ServerSystem> newSystems = [];
     for (int i = 0; i < originalSystems.Length; ++i) {
-      if (originalSystems[i].GetType() == typeof(ServerSystemModHandler)) {
-        FakeServerSystemModHandler fakeModHandler =
-            FakeServerSystemModHandler.Install(Server, Options, vsPath);
-        fakeModHandler.OnLoadAssetsDone += OnLoadAssetsDone;
-        originalSystems[i] = fakeModHandler;
-      }
+      MaybeReplaceServerSystem(vsPath, ref originalSystems[i]);
       if (Options.IsServerSystemAllowed(originalSystems[i].GetType())) {
         newSystems.Add(originalSystems[i]);
       } else {
@@ -147,12 +142,21 @@ public class TestServer : IDisposable {
     // Usually done by ServerSystemLoadConfig.OnBeginConfiguration
     Server.Config = new();
     Server.Config.InitializeRoles();
+  }
 
-    // Usually set by ServerSystemLoadAndSaveGame.OnBeginConfiguration
-    SaveGame saveGame = SaveGame.CreateNew(Server.Config);
-    FieldInfo saveGameDataField = Server.GetType().GetField(
-        "SaveGameData", BindingFlags.Instance | BindingFlags.NonPublic);
-    saveGameDataField.SetValue(Server, saveGame);
+  private void MaybeReplaceServerSystem(string vsPath,
+                                        ref ServerSystem serverSystem) {
+    if (serverSystem.GetType() == typeof(ServerSystemModHandler)) {
+      FakeServerSystemModHandler fakeSystem =
+          FakeServerSystemModHandler.Install(Server, Options, vsPath);
+      fakeSystem.OnLoadAssetsDone += OnLoadAssetsDone;
+      serverSystem = fakeSystem;
+    } else if (serverSystem.GetType().Name == "ServerSystemLoadAndSaveGame") {
+      // ServerSystemLoadAndSaveGame is a VS internal class, which is not
+      // accessible in this context. So the type name was checked isntead.
+      FakeServerSystemLoadAndSaveGame fakeSystem = new(serverSystem);
+      serverSystem = fakeSystem;
+    }
   }
 
   private void OnLoadAssetsDone() {

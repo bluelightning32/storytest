@@ -6,6 +6,7 @@ using System.Reflection;
 
 using Vintagestory;
 using Vintagestory.API.Common;
+using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.Server;
 
@@ -67,7 +68,9 @@ public class ServerOptions {
   /// this list is allowed to stay in the server. If a system matches both the
   /// allowlist and denylist, then the allowlist wins.
   /// </summary>
-  public List<Type> AllowSystems = [typeof(FakeServerSystemModHandler)];
+  public List<Type> AllowSystems = [
+    typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame)
+  ];
   /// <summary>
   /// Server systems to disallow from starting. Any system that inherits from a
   /// type in this list is removed from the server at start up. If a system
@@ -169,12 +172,12 @@ public class ServerOptions {
 
   public bool IsServerSystemAllowed(Type systemType) {
     foreach (Type allowed in AllowSystems) {
-      if (systemType == allowed || systemType.IsSubclassOf(allowed)) {
+      if (allowed.IsAssignableFrom(systemType)) {
         return true;
       }
     }
     foreach (Type denied in DenySystems) {
-      if (systemType == denied || systemType.IsSubclassOf(denied)) {
+      if (denied.IsAssignableFrom(systemType)) {
         return false;
       }
     }
@@ -182,7 +185,5 @@ public class ServerOptions {
     return true;
   }
 
-  public void LogToTestContext() {
-    Logger = new TestContextLogger();
-  }
+  public void LogToTestContext() { Logger = new TestContextLogger(); }
 }

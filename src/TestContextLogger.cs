@@ -6,23 +6,16 @@ using Vintagestory.API.Common;
 namespace Delightful.StoryTest;
 
 public class TestContextLogger : Logger {
-  public TestContextLogger() : base("test", false, 0, 0) {
+  public TestContextLogger() : base("test", false, 0, 0) {}
 
-  }
+  public override string getLogFile(EnumLogType logType) { return null; }
 
-  public override string getLogFile(EnumLogType logType) {
-    return null;
-  }
+  public override bool printToConsole(EnumLogType logType) { return false; }
 
-  public override bool printToConsole(EnumLogType logType) {
-    return false;
-  }
+  public override bool printToDebugWindow(EnumLogType logType) { return false; }
 
-  public override bool printToDebugWindow(EnumLogType logType) {
-    return false;
-  }
-
-  protected override void LogImpl(EnumLogType logType, string message, params object[] args) {
+  protected override void LogImpl(EnumLogType logType, string message,
+                                  params object[] args) {
 #pragma warning disable MSTESTEXP
     TestContext context = TestContext.Current;
 #pragma warning restore MSTESTEXP
