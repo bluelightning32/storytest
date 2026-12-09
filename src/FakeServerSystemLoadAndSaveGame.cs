@@ -1,5 +1,7 @@
 using System.Reflection;
 
+using Vintagestory.Common;
+using Vintagestory.Common.Database;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
@@ -22,16 +24,41 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
     }
   }
 
-  public override void OnBeginConfiguration() {
-    // Prevent the system from trying to read the save game from disk. Create an
-    // in-memory save game instead.
-    SaveGame saveGame = SaveGame.CreateNew(Server.Config);
-    FieldInfo saveGameDataField = Server.GetType().GetField(
-        "SaveGameData", BindingFlags.Instance | BindingFlags.NonPublic);
-    saveGameDataField.SetValue(Server, saveGame);
+  public GameDatabase GameDatabase  {
+    get {
+      FieldInfo fieldInfo = typeof(ChunkServerThread).GetField(
+          "gameDatabase", BindingFlags.Instance | BindingFlags.NonPublic);
+      return (GameDatabase)fieldInfo.GetValue(ChunkThread);
+    }
+    set {
+      FieldInfo fieldInfo = typeof(ChunkServerThread).GetField(
+          "gameDatabase", BindingFlags.Instance | BindingFlags.NonPublic);
+      fieldInfo.SetValue(ChunkThread, value);
+    }
   }
 
-  public override void OnFinalizeAssets() {
-    // TODO: remove the override after server.WorldMap.All is initialized.
+  public IGameDbConnection GameDatabaseConn {
+    get {
+      FieldInfo fieldInfo = typeof(GameDatabase).GetField(
+          "conn", BindingFlags.Instance | BindingFlags.NonPublic);
+      return (IGameDbConnection )fieldInfo.GetValue(GameDatabase);
+    }
+    set {
+      FieldInfo fieldInfo = typeof(GameDatabase).GetField(
+          "conn", BindingFlags.Instance | BindingFlags.NonPublic);
+      fieldInfo.SetValue(GameDatabase, value);
+    }
+  }
+
+  public override void OnBeginConfiguration() {
+    GameDatabase = new GameDatabase(ServerMain.Logger);
+    GameDatabaseConn = new FakeGameDbConnection();
+
+    LoadSaveGame();
+  }
+
+  private void LoadSaveGame() {
+    MethodInfo methodInfo = Real.GetType().GetMethod("LoadSaveGame", BindingFlags.Instance | BindingFlags.NonPublic);
+    methodInfo.Invoke(Real, []);
   }
 }
