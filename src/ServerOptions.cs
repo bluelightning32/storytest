@@ -69,7 +69,8 @@ public class ServerOptions {
   /// allowlist and denylist, then the allowlist wins.
   /// </summary>
   public List<Type> AllowSystems = [
-    typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame)
+    typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame),
+    typeof(ServerSystemLoadConfig)
   ];
   /// <summary>
   /// Server systems to disallow from starting. Any system that inherits from a

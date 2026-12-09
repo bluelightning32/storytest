@@ -138,10 +138,6 @@ public class TestServer : IDisposable {
       }
     }
     Systems = [..newSystems];
-
-    // Usually done by ServerSystemLoadConfig.OnBeginConfiguration
-    Server.Config = new();
-    Server.Config.InitializeRoles();
   }
 
   private void MaybeReplaceServerSystem(string vsPath,
