@@ -1,5 +1,7 @@
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
+using static Microsoft.VisualStudio.TestTools.UnitTesting.Assert;
 
 namespace Delightful.StoryTest.Test;
 
@@ -71,6 +73,10 @@ public class BlockAccess {
 
     chunk = sapi.WorldManager.GetChunk(0, 0, 0);
     Assert.IsNotNull(chunk);
+    IServerMapChunk mapChunk = sapi.WorldManager.GetMapChunk(0, 0);
+    Assert.IsNotNull(mapChunk);
+    IMapRegion mapRegion = sapi.WorldManager.GetMapRegion(0, 0);
+    Assert.IsNotNull(mapRegion);
   }
 
   [TestMethod]
@@ -104,5 +110,32 @@ public class BlockAccess {
     chunk = sapi.WorldManager.GetChunk(0, 0, 0);
     chunk.Unpack();
     Assert.AreEqual(granite.Id, chunk.Data[0]);
+  }
+
+  /// <summary>
+  /// Verifies that blocks can be set and read back through the world's block accessor.
+  /// </summary>
+  [TestMethod]
+  public void GetSetBlockAt() {
+    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Block andesite =
+        server.World.GetBlock(new AssetLocation("game:rock-andesite"));
+
+    BlockPos pos = new(1, 1, 1);
+    ICoreServerAPI sapi = server.Api;
+    sapi.WorldManager.LoadChunkColumnPriority(
+        pos.X / server.Server.WorldMap.ChunkSize, pos.Y / server.Server.WorldMap.ChunkSize);
+    server.LoadChunksInline();
+    Block block = server.World.BlockAccessor.GetBlock(pos);
+    Assert.IsNotNull(block);
+
+    Block newBlock = block == granite ? andesite : granite;
+    server.World.BlockAccessor.SetBlock(newBlock.Id, pos);
+    Assert.AreEqual(newBlock, server.World.BlockAccessor.GetBlock(pos));
   }
 }
