@@ -143,7 +143,12 @@ public class FakeGameDbConnection : IGameDbConnection {
     throw new NotImplementedException();
   }
 
-  public void StoreGameData(byte[] data) { _gameData = data; }
+  public event Action GameSaved;
+
+  public void StoreGameData(byte[] data) {
+    _gameData = data;
+    GameSaved?.Invoke();
+  }
 
   public void UpgradeToWriteAccess() { throw new NotImplementedException(); }
 

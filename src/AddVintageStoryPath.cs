@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 
+using Vintagestory.Common.Convert;
+
 namespace Delightful.StoryTest;
 
 // This class allows the Vintagestory dlls to be loaded from $(VINTAGE_STORY).
@@ -100,6 +102,13 @@ internal static class AddVintageStoryPath {
 
     string found = FindVintageStoryAssembly(vsDir, assembly.GetName());
     if (found != null) {
+      if (assembly.GetName().Name == "VintagestoryLib") {
+        // VintagestoryLib installs its own native resolver in the ZstdNative
+        // static initializer. Trying to install a different native resolver
+        // here will cause the ZstdNative static initializer to fail later.
+        LoadZstdNative(vsDir);
+        return;
+      }
       AssemblyDependencyResolver resolver = new(found);
       try {
         NativeLibrary.SetDllImportResolver(assembly, (libraryName, _, _) => {
@@ -116,5 +125,22 @@ internal static class AddVintageStoryPath {
         // beforehand.
       }
     }
+  }
+
+  static private void LoadZstdNative(string vsDir) {
+    // On Linux, the VS resolver will attempt to load libzstd.so from the system
+    // path first. On Windows (or if libzstd cannot be found on Linux), it will
+    // try to load it relative to AppDomain.CurrentDomain.BaseDirectory,
+    // expecting that to be the VS installation directory.
+    // AppDomain.CurrentDomain.BaseDirectory can be set with
+    // `AppDomain.CurrentDomain.SetData` or `AppContext.SetData`.
+    // `AppContext.SetData` is preferred because it was introduced later.
+    AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", vsDir);
+
+    // This triggers loading zstd.
+    Version _ = ZstdNative.Version;
+
+    // Reset the AppDomain.CurrentDomain.BaseDirectory.
+    AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", null);
   }
 }

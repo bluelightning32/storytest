@@ -70,7 +70,7 @@ public class ServerOptions {
   /// </summary>
   public List<Type> AllowSystems = [
     typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame),
-    typeof(ServerSystemLoadConfig)
+    typeof(ServerSystemLoadConfig), typeof(ServerSystemAutoSaveGame)
   ];
   /// <summary>
   /// Server systems to disallow from starting. Any system that inherits from a

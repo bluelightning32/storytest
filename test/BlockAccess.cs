@@ -1,3 +1,4 @@
+using Vintagestory.API.Common;
 using Vintagestory.API.Server;
 
 namespace Delightful.StoryTest.Test;
@@ -70,5 +71,38 @@ public class BlockAccess {
 
     chunk = sapi.WorldManager.GetChunk(0, 0, 0);
     Assert.IsNotNull(chunk);
+  }
+
+  [TestMethod]
+  public void ReloadChunk() {
+    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+
+    ICoreServerAPI sapi = server.Api;
+    sapi.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+    IServerChunk chunk = sapi.WorldManager.GetChunk(0, 0, 0);
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Assert.IsNotNull(granite);
+    chunk.Unpack();
+    chunk.Data[0] = granite.Id;
+    chunk.MarkModified();
+
+    // UnloadChunkColumn arguably has a bug where it skips saving the chunk
+    // before unloading it. So save all of the dirty chunks before unloading the
+    // chunk so that the chunk modification above is not lost.
+    server.SaveGameInline();
+    sapi.WorldManager.UnloadChunkColumn(0, 0);
+    chunk = sapi.WorldManager.GetChunk(0, 0, 0);
+    Assert.IsNull(chunk);
+
+    sapi.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    chunk = sapi.WorldManager.GetChunk(0, 0, 0);
+    chunk.Unpack();
+    Assert.AreEqual(granite.Id, chunk.Data[0]);
   }
 }

@@ -216,27 +216,64 @@ public class TestServer : IDisposable {
     return Server.ChunkThread.SetPaused(pause);
   }
 
+  public ServerSystem GetServerSystemSupplyChunks() {
+    ServerSystem[] systems = Server.ChunkThread.serversystems;
+    Type serverSystemSupplyChunksType = Server.GetType().Assembly.GetType(
+        "Vintagestory.Server.ServerSystemSupplyChunks");
+
+    foreach (ServerSystem system in systems) {
+      if (serverSystemSupplyChunksType.IsInstanceOfType(system)) {
+        return system;
+      }
+    }
+    throw new InvalidOperationException(
+        "Server is missing the SystemSupplyChunks");
+  }
+
   public void LoadChunksInline() {
     bool prev = SetChunkDBThreadPaused(true);
 
     try {
-      ServerSystem[] systems = Server.ChunkThread.serversystems;
-      Type serverSystemSupplyChunksType = Server.GetType().Assembly.GetType(
-          "Vintagestory.Server.ServerSystemSupplyChunks");
+      ServerSystem system = GetServerSystemSupplyChunks();
+      // The supply chunks system processes the chunk loading queues inside
+      // OnSeparateThreadTick.
+      system.OnSeparateThreadTick();
+      // The generated chunks may have queued main thread callbacks. Run
+      // them.
+      Server.ProcessMainThreadTasks();
+    } finally {
+      SetChunkDBThreadPaused(prev);
+    }
+  }
 
-      foreach (ServerSystem system in systems) {
-        if (serverSystemSupplyChunksType.IsInstanceOfType(system)) {
-          // The supply chunks system processes the chunk loading queues inside
-          // OnSeparateThreadTick.
-          system.OnSeparateThreadTick();
-          // The generated chunks may have queued main thread callbacks. Run
-          // them.
-          Server.ProcessMainThreadTasks();
-          return;
-        }
+  public T GetServerSystem<T>() {
+    ServerSystem[] systems = Server.Systems;
+
+    foreach (ServerSystem system in systems) {
+      if (system is T typed) {
+        return typed;
       }
-      throw new InvalidOperationException(
-          "Server is missing the SystemSupplyChunks");
+    }
+    throw new InvalidOperationException("Server is missing the " + nameof(T));
+  }
+
+  public ServerSystemAutoSaveGame GetServerSystemAutoSaveGame() {
+    return GetServerSystem<ServerSystemAutoSaveGame>();
+  }
+
+  public FakeServerSystemLoadAndSaveGame GetFakeServerSystemLoadAndSaveGame() {
+    return GetServerSystem<FakeServerSystemLoadAndSaveGame>();
+  }
+
+  public void SaveGameInline() {
+    bool prev = SetChunkDBThreadPaused(true);
+    try {
+      ServerSystemAutoSaveGame autoSystem = GetServerSystemAutoSaveGame();
+      autoSystem.DoAutoSave();
+
+      FakeServerSystemLoadAndSaveGame saveSystem =
+          GetFakeServerSystemLoadAndSaveGame();
+      saveSystem.OnSeparateThreadTick();
     } finally {
       SetChunkDBThreadPaused(prev);
     }

@@ -18,41 +18,13 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
     }
   }
 
-  public GameDatabase GameDatabase {
-    get {
-      FieldInfo fieldInfo =
-          typeof(ChunkServerThread)
-              .GetField("gameDatabase",
-                        BindingFlags.Instance | BindingFlags.NonPublic);
-      return (GameDatabase)fieldInfo.GetValue(Server.ChunkThread);
-    }
-    set {
-      FieldInfo fieldInfo =
-          typeof(ChunkServerThread)
-              .GetField("gameDatabase",
-                        BindingFlags.Instance | BindingFlags.NonPublic);
-      fieldInfo.SetValue(Server.ChunkThread, value);
-    }
-  }
-
-  public IGameDbConnection GameDatabaseConn {
-    get {
-      FieldInfo fieldInfo =
-          typeof(GameDatabase)
-              .GetField("conn", BindingFlags.Instance | BindingFlags.NonPublic);
-      return (IGameDbConnection)fieldInfo.GetValue(GameDatabase);
-    }
-    set {
-      FieldInfo fieldInfo =
-          typeof(GameDatabase)
-              .GetField("conn", BindingFlags.Instance | BindingFlags.NonPublic);
-      fieldInfo.SetValue(GameDatabase, value);
-    }
-  }
-
   public override void OnBeginConfiguration() {
-    GameDatabase = new GameDatabase(ServerMain.Logger);
-    GameDatabaseConn = new FakeGameDbConnection();
+    Server.ChunkThread.GameDatabase = new GameDatabase(ServerMain.Logger) {
+      Conn = new FakeGameDbConnection(),
+      // Even though this file will never be opened, set a filename so that the
+      // filesystem free space checks pass.
+      MutableDatabaseFilename = "fakesave"
+    };
 
     Server.ModEventManager.OnWorldgenStartup += OnWorldgenStartup;
     LoadSaveGame();
