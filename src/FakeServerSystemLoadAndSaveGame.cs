@@ -1,5 +1,7 @@
 using System.Reflection;
 
+using Delightful.StoryTest.Extensions;
+
 using Vintagestory.Common;
 using Vintagestory.Common.Database;
 using Vintagestory.Server;
@@ -8,19 +10,11 @@ namespace Delightful.StoryTest;
 
 public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
   public FakeServerSystemLoadAndSaveGame(ServerSystem real) : base(real) {
-    ChunkServerThread chunkServerThread = ChunkThread;
+    ChunkServerThread chunkServerThread = Server.ChunkThread;
     for (int i = 0; i < chunkServerThread.serversystems.Length; ++i) {
       if (chunkServerThread.serversystems[i] == real) {
         chunkServerThread.serversystems[i] = this;
       }
-    }
-  }
-
-  public ChunkServerThread ChunkThread {
-    get {
-      FieldInfo fieldInfo = Server.GetType().GetField(
-          "chunkThread", BindingFlags.Instance | BindingFlags.NonPublic);
-      return (ChunkServerThread)fieldInfo.GetValue(Server);
     }
   }
 
@@ -30,14 +24,14 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
           typeof(ChunkServerThread)
               .GetField("gameDatabase",
                         BindingFlags.Instance | BindingFlags.NonPublic);
-      return (GameDatabase)fieldInfo.GetValue(ChunkThread);
+      return (GameDatabase)fieldInfo.GetValue(Server.ChunkThread);
     }
     set {
       FieldInfo fieldInfo =
           typeof(ChunkServerThread)
               .GetField("gameDatabase",
                         BindingFlags.Instance | BindingFlags.NonPublic);
-      fieldInfo.SetValue(ChunkThread, value);
+      fieldInfo.SetValue(Server.ChunkThread, value);
     }
   }
 

@@ -5,6 +5,8 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 
+using Delightful.StoryTest.Extensions;
+
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.Server;
@@ -21,17 +23,9 @@ public class TestServer : IDisposable {
   public ICoreServerAPI Api => (ICoreServerAPI)Server.Api;
 
   public ServerSystem[] Systems {
-    get {
-      FieldInfo systemsField = Server.GetType().GetField(
-          "Systems", BindingFlags.Instance | BindingFlags.NonPublic);
-      return (ServerSystem[])systemsField.GetValue(Server);
-    }
+    get { return Server.Systems; }
   private
-    set {
-      FieldInfo systemsField = Server.GetType().GetField(
-          "Systems", BindingFlags.Instance | BindingFlags.NonPublic);
-      systemsField.SetValue(Server, value);
-    }
+    set { Server.Systems = value; }
   }
 
   public TestServer() : this(new ServerOptions()) {}
@@ -211,5 +205,40 @@ public class TestServer : IDisposable {
       Server.ProcessMainThreadTasks();
     }
     return false;
+  }
+
+  /// <summary>
+  /// Stops the thread that loads and generates chunks.
+  /// </summary>
+  /// <param name="pause">true to pause the thread, or false to unpause</param>
+  /// <returns>true if the thread was previously running.</returns>
+  public bool SetChunkDBThreadPaused(bool pause) {
+    return Server.ChunkThread.SetPaused(pause);
+  }
+
+  public void LoadChunksInline() {
+    bool prev = SetChunkDBThreadPaused(true);
+
+    try {
+      ServerSystem[] systems = Server.ChunkThread.serversystems;
+      Type serverSystemSupplyChunksType = Server.GetType().Assembly.GetType(
+          "Vintagestory.Server.ServerSystemSupplyChunks");
+
+      foreach (ServerSystem system in systems) {
+        if (serverSystemSupplyChunksType.IsInstanceOfType(system)) {
+          // The supply chunks system processes the chunk loading queues inside
+          // OnSeparateThreadTick.
+          system.OnSeparateThreadTick();
+          // The generated chunks may have queued main thread callbacks. Run
+          // them.
+          Server.ProcessMainThreadTasks();
+          return;
+        }
+      }
+      throw new InvalidOperationException(
+          "Server is missing the SystemSupplyChunks");
+    } finally {
+      SetChunkDBThreadPaused(prev);
+    }
   }
 }
