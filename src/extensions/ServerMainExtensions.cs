@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 
 using Vintagestory.Server;
@@ -30,6 +31,16 @@ public static class ServerMainExtensions {
                 .GetField("Systems",
                           BindingFlags.Instance | BindingFlags.NonPublic);
         systemsField.SetValue(server, value);
+      }
+    }
+
+    public List<ServerThread> ServerThreadLoops {
+      get {
+        FieldInfo systemsField =
+            typeof(ServerMain)
+                .GetField("ServerThreadLoops",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
+        return (List<ServerThread>)systemsField.GetValue(server);
       }
     }
   }

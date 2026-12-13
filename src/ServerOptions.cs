@@ -6,7 +6,6 @@ using System.Reflection;
 
 using Vintagestory;
 using Vintagestory.API.Common;
-using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.Server;
 
@@ -70,7 +69,8 @@ public class ServerOptions {
   /// </summary>
   public List<Type> AllowSystems = [
     typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame),
-    typeof(ServerSystemLoadConfig), typeof(ServerSystemAutoSaveGame)
+    typeof(ServerSystemLoadConfig), typeof(ServerSystemAutoSaveGame),
+    typeof(ServerSystemRelight)
   ];
   /// <summary>
   /// Server systems to disallow from starting. Any system that inherits from a

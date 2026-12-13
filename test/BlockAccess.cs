@@ -1,7 +1,7 @@
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
-using static Microsoft.VisualStudio.TestTools.UnitTesting.Assert;
+using Vintagestory.Server;
 
 namespace Delightful.StoryTest.Test;
 
@@ -113,7 +113,8 @@ public class BlockAccess {
   }
 
   /// <summary>
-  /// Verifies that blocks can be set and read back through the world's block accessor.
+  /// Verifies that blocks can be set and read back through the world's block
+  /// accessor.
   /// </summary>
   [TestMethod]
   public void GetSetBlockAt() {
@@ -129,7 +130,8 @@ public class BlockAccess {
     BlockPos pos = new(1, 1, 1);
     ICoreServerAPI sapi = server.Api;
     sapi.WorldManager.LoadChunkColumnPriority(
-        pos.X / server.Server.WorldMap.ChunkSize, pos.Y / server.Server.WorldMap.ChunkSize);
+        pos.X / server.Server.WorldMap.ChunkSize,
+        pos.Y / server.Server.WorldMap.ChunkSize);
     server.LoadChunksInline();
     Block block = server.World.BlockAccessor.GetBlock(pos);
     Assert.IsNotNull(block);
@@ -137,5 +139,42 @@ public class BlockAccess {
     Block newBlock = block == granite ? andesite : granite;
     server.World.BlockAccessor.SetBlock(newBlock.Id, pos);
     Assert.AreEqual(newBlock, server.World.BlockAccessor.GetBlock(pos));
+
+    // Wait for the chunk to be relit or for the server to crash.
+    Assert.IsTrue(server.RunMainTasksUntil(
+        5000, () => !sapi.WorldManager.GetChunk(pos).Lighting.IsNull ||
+                    server.Server.DidExit()));
+    // Verify that the server did not crash during the relight.
+    Assert.IsFalse(server.Server.DidExit());
+  }
+
+  /// <summary>
+  /// Verifies that setting a block works without the relight system.
+  /// </summary>
+  [TestMethod]
+  public void SetBlockAtWithoutRelight() {
+    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    options.DenySystems.Add(typeof(ServerSystemRelight));
+    options.AllowSystems.RemoveAll(
+        (Type system) => system.IsAssignableTo(typeof(ServerSystemRelight)));
+    using TestServer server = new(options);
+
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Block andesite =
+        server.World.GetBlock(new AssetLocation("game:rock-andesite"));
+
+    BlockPos pos = new(1, 1, 1);
+    ICoreServerAPI sapi = server.Api;
+    sapi.WorldManager.LoadChunkColumnPriority(
+        pos.X / server.Server.WorldMap.ChunkSize,
+        pos.Y / server.Server.WorldMap.ChunkSize);
+    server.LoadChunksInline();
+    Block block = server.World.BlockAccessor.GetBlock(pos);
+    Assert.IsNotNull(block);
+    Block newBlock = block == granite ? andesite : granite;
+    server.World.BlockAccessor.SetBlock(newBlock.Id, pos);
+    // Verify that the relight did not somehow run and crash the server.
+    Assert.IsFalse(server.Server.DidExit());
   }
 }

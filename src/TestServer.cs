@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 
@@ -128,10 +129,14 @@ public class TestServer : IDisposable {
   private void OnBeginInitialization(string vsPath) {
     ServerSystem[] originalSystems = Systems;
     List<ServerSystem> newSystems = [];
+    bool hasRelight = false;
     for (int i = 0; i < originalSystems.Length; ++i) {
       MaybeReplaceServerSystem(vsPath, ref originalSystems[i]);
       if (Options.IsServerSystemAllowed(originalSystems[i].GetType())) {
         newSystems.Add(originalSystems[i]);
+        if (originalSystems[i] is ServerSystemRelight) {
+          hasRelight = true;
+        }
       } else {
         // OnInitialize is called while ServerMain.EnterRunPhase is in the
         // middle of calling OnBeginInitialization on every system.
@@ -144,6 +149,17 @@ public class TestServer : IDisposable {
       }
     }
     Systems = [..newSystems];
+    if (!hasRelight) {
+      // The relight thread will stop the server if the ServerSystemRelight is
+      // not present. So remove the relight thread.
+      int removed = Server.Serverthreads.RemoveAll(
+          (Thread thread) => thread.Name == "Relight");
+      Debug.Assert(removed == 1);
+      removed = Server.ServerThreadLoops.RemoveAll(
+          (ServerThread thread) => thread.serversystems.Any(
+              (ServerSystem system) => system is ServerSystemRelight));
+      Debug.Assert(removed == 1);
+    }
   }
 
   private void MaybeReplaceServerSystem(string vsPath,
