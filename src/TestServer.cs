@@ -224,10 +224,10 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
-  /// Stops the thread that loads and generates chunks.
+  /// Pauses or unpauses the thread that loads and generates chunks.
   /// </summary>
   /// <param name="pause">true to pause the thread, or false to unpause</param>
-  /// <returns>true if the thread was previously running.</returns>
+  /// <returns>true if the thread was previously paused.</returns>
   public bool SetChunkDBThreadPaused(bool pause) {
     return Server.ChunkThread.SetPaused(pause);
   }

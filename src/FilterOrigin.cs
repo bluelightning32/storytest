@@ -4,6 +4,9 @@ using Vintagestory.API.Common;
 
 namespace Delightful.StoryTest;
 
+// Roslynator false positive: RCS1263 does not recognize primary constructor
+// parameters as valid targets for XML <param> tags.
+#pragma warning disable RCS1263
 /// <summary>
 /// Filters the assets reported by an IAssetOrigin so that it only reports those
 /// who came from a file in the allowlist. Assets are only included if they are
@@ -15,6 +18,7 @@ namespace Delightful.StoryTest;
 internal class FilterOrigin(IAssetOrigin original,
                             Dictionary<AssetCategory, HashSet<string>> allow)
     : IAssetOrigin {
+#pragma warning restore RCS1263
   private readonly IAssetOrigin _original = original;
   private readonly Dictionary<AssetCategory, HashSet<string>> _allow = allow;
 

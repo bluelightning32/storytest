@@ -80,6 +80,25 @@ public class BlockAccess {
   }
 
   [TestMethod]
+  public void PauseAndUnpauseChunkDBThread() {
+    using TestServer server = new();
+    Assert.IsFalse(server.SetChunkDBThreadPaused(true));
+
+    ICoreServerAPI sapi = server.Api;
+    sapi.WorldManager.UnloadChunkColumn(0, 0);
+    Assert.IsNull(sapi.WorldManager.GetChunk(0, 0, 0));
+
+    bool loaded = false;
+    sapi.WorldManager.LoadChunkColumnPriority(
+        0, 0, new ChunkLoadOptions() { OnLoaded = () => loaded = true });
+    Assert.IsFalse(server.RunMainTasksUntil(10, () => loaded));
+
+    Assert.IsTrue(server.SetChunkDBThreadPaused(false));
+    Assert.IsTrue(server.RunMainTasksUntil(10000, () => loaded));
+    Assert.IsNotNull(sapi.WorldManager.GetChunk(0, 0, 0));
+  }
+
+  [TestMethod]
   public void ReloadChunk() {
     ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
     using TestServer server = new(options);

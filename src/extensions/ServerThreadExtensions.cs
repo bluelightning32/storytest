@@ -18,18 +18,20 @@ public static class ServerThreadExtensions {
     }
 
     /// <summary>
-    /// <para>Pauses the thread.</para>
+    /// <para>Pauses or unpauses the thread.</para>
     ///
-    /// <para>This blocks until the thread is fully paused.</para>
+    /// <para>When pausing, this blocks until the thread is fully paused.</para>
     /// </summary>
     /// <param name="pause">true to pause the thread, or false to
-    /// unpause</param> <returns>true if the thread was previously
-    /// running</returns>
+    /// unpause</param>
+    /// <returns>true if the thread was previously paused</returns>
     public bool SetPaused(bool pause) {
       bool prev = thread.ShouldPause;
-      thread.ShouldPause = true;
-      while (!thread.Paused) {
-        Thread.Sleep(1);
+      thread.ShouldPause = pause;
+      if (pause) {
+        while (!thread.Paused) {
+          Thread.Sleep(1);
+        }
       }
       return prev;
     }
