@@ -428,7 +428,20 @@ Check your test project's build output directory on disk (for example, `MyMod.Te
 ### Missing or Invalid `VINTAGE_STORY` Environment Variable
 
 - **Symptom (build time)**: `dotnet build` warns `MSB3245: Could not resolve this reference. Could not locate the assembly "VintagestoryAPI"` and fails with `CS0246: The type or namespace name 'Vintagestory' could not be found`.
-- **Symptom (runtime)**: Tests fail during startup with `FileNotFoundException` or `ArgumentNullException` when locating Vintage Story assemblies or base assets.
+- **Symptom (runtime)**: When `VINTAGE_STORY` is unset, constructing `TestServer` fails immediately with:
+
+  ```text
+  System.InvalidOperationException: The VINTAGE_STORY environment variable is not set. Set VINTAGE_STORY to your Vintage Story installation directory (the folder containing VintagestoryAPI.dll and assets/).
+  ```
+
+  When `VINTAGE_STORY` points to a nonexistent or invalid directory, constructing `TestServer` fails with:
+
+  ```text
+  System.InvalidOperationException: The VINTAGE_STORY environment variable points to '...', which does not look like a Vintage Story installation directory (expected VintagestoryAPI.dll and an assets/ folder).
+  ```
+
+  If a test loads a Vintage Story dependency before constructing `TestServer`, StoryTest also writes the same message to standard error prefixed with `StoryTest error:`.
+
 - **Cause**: The `VINTAGE_STORY` environment variable is unset or does not point to a Vintage Story installation directory.
 - **Fix**: Set `VINTAGE_STORY` to the directory containing `VintagestoryAPI.dll` and `assets/`, then restart your terminal or IDE so the updated environment variable takes effect.
 

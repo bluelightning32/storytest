@@ -33,7 +33,7 @@ public class TestServer : IDisposable {
 
   public TestServer(ServerOptions options) {
     Options = options;
-    string vsPath = Environment.GetEnvironmentVariable("VINTAGE_STORY");
+    string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
 
     SetVSAssetsPath(vsPath);
 

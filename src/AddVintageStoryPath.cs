@@ -34,6 +34,55 @@ internal static class AddVintageStoryPath {
 #pragma warning restore CA2255
 
   /// <summary>
+  /// Reads and validates the <c>VINTAGE_STORY</c> environment variable without
+  /// throwing.
+  /// </summary>
+  /// <param name="vsPath">Validated path to the Vintage Story installation
+  /// directory when the method returns <c>true</c>; otherwise
+  /// <c>null</c>.</param>
+  /// <param name="errorMessage">Actionable error description when the method
+  /// returns <c>false</c>; otherwise <c>null</c>.</param>
+  /// <returns><c>true</c> if <c>VINTAGE_STORY</c> points to a valid Vintage
+  /// Story installation directory; otherwise <c>false</c>.</returns>
+  internal static bool
+  TryGetValidatedVintageStoryPath(out string vsPath, out string errorMessage) {
+    vsPath = Environment.GetEnvironmentVariable("VINTAGE_STORY");
+    if (string.IsNullOrWhiteSpace(vsPath)) {
+      vsPath = null;
+      errorMessage =
+          "The VINTAGE_STORY environment variable is not set. Set " +
+          "VINTAGE_STORY to your Vintage Story installation directory (the " +
+          "folder containing VintagestoryAPI.dll and assets/).";
+      return false;
+    }
+    if (!Directory.Exists(vsPath) ||
+        !File.Exists(Path.Combine(vsPath, "VintagestoryAPI.dll")) ||
+        !Directory.Exists(Path.Combine(vsPath, "assets"))) {
+      errorMessage =
+          $"The VINTAGE_STORY environment variable points to '{vsPath}', " +
+          "which does not look like a Vintage Story installation directory " +
+          "(expected VintagestoryAPI.dll and an assets/ folder).";
+      vsPath = null;
+      return false;
+    }
+    errorMessage = null;
+    return true;
+  }
+
+  /// <summary>
+  /// Reads and validates the <c>VINTAGE_STORY</c> environment variable,
+  /// throwing a descriptive <see cref="InvalidOperationException"/> if it is
+  /// unset or does not point to a Vintage Story installation directory.
+  /// </summary>
+  internal static string GetValidatedVintageStoryPath() {
+    if (!TryGetValidatedVintageStoryPath(out string vsPath,
+                                         out string errorMessage)) {
+      throw new InvalidOperationException(errorMessage);
+    }
+    return vsPath;
+  }
+
+  /// <summary>
   /// Finds an assembly inside the Vintage Story directory
   /// </summary>
   /// <param name="vsDir">Vintage Story directory</param>
@@ -67,11 +116,12 @@ internal static class AddVintageStoryPath {
   /// <returns>the loaded assembly, or null if it was not found in
   /// $(VINTAGE_STORY)</returns>
   static Assembly LoadFromVintageStory(object sender, ResolveEventArgs args) {
-    string vsDir = Environment.GetEnvironmentVariable("VINTAGE_STORY");
-    if (vsDir == null) {
-      Console.Error.WriteLine(
-          "Warning: the VINTAGE_STORY environmental variable is unset. The " +
-          "tests will likely be unable to load the Vintagestory dlls.");
+    // AssemblyResolve fires process-wide, including for unrelated assemblies
+    // such as satellite .resources DLLs, so report the validation error to
+    // stderr and return null instead of throwing.
+    if (!TryGetValidatedVintageStoryPath(out string vsDir,
+                                         out string errorMessage)) {
+      Console.Error.WriteLine($"StoryTest error: {errorMessage}");
       return null;
     }
     string file = FindVintageStoryAssembly(vsDir, new AssemblyName(args.Name));
@@ -90,8 +140,7 @@ internal static class AddVintageStoryPath {
   static void TryRegisterNativeResolver(Assembly assembly) {
     if (assembly.IsDynamic)
       return;
-    string vsDir = Environment.GetEnvironmentVariable("VINTAGE_STORY");
-    if (vsDir == null) {
+    if (!TryGetValidatedVintageStoryPath(out string vsDir, out _)) {
       return;
     }
     if (assembly.Location.Contains(vsDir)) {
