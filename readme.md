@@ -2,6 +2,13 @@
 
 StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners without launching a separate game process or writing save files to disk. Rather than booting the entire game engine, it starts a minimal in-process Vintage Story server with only the vanilla assets each test asks for. That keeps isolated server startup under half a second instead of ten or more seconds.
 
+## Documentation by Audience
+
+- **Deciding whether to use StoryTest**: Stay on this page for capabilities, trade-offs, measured benchmarks, and comparisons against Atlas and VinTest.
+- **Maintaining or extending StoryTest**: Read [Internal Architecture & Fake Subsystems](docs/architecture.md).
+
+---
+
 ## What StoryTest Offers
 
 - **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default it starts a focused subset of 5 of 33 server subsystems (3 replaced by test-friendly fakes) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
@@ -14,6 +21,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 
 - [Gourmand](https://mods.vintagestory.at/show/mod/14390) — tests food items, cooking recipes, collectible behaviors, and mod systems.
 - [Haven](https://mods.vintagestory.at/haven) — tests terrain surveys, schematic placement, chunk loading, and block access.
+- [Lambda](https://mods.vintagestory.at/lambda) — validates mod JSON assets and tests mod logic.
 
 ---
 
@@ -81,6 +89,7 @@ All timings below were measured on the same Linux workstation against Vintage St
 | **Fresh server boot** | ~0.35–0.55 s warm | ~11.5 s (`FreshWorld` or new class) | ~20–24 s full client + server relaunch |
 | **Resetting a shared server** | Rarely needed (~0.35–0.55 s fresh boot) | `RollbackWorld`: ~0.23–0.26 s snapshot restore | Copies backup `.vcdbs.orig` before relaunch |
 | **Headless / offline CI** | Yes (no display, no login) | Yes (no display, no login) | No (needs display/OpenGL + cached VS login) |
+| **Code coverage** | Yes (Coverlet via `dotnet test --collect`) | Yes (Coverlet via `dotnet test --collect`) | No built-in runner coverage (runs outside `dotnet test`) |
 | **Client coverage** | Planned: headless `ShapeTesselator` + `TextureAtlas` | Decoded server-to-client observation tools (`ITestPlayer.Client`); no client process or client mod code | Full real client (OpenGL, GUI, audio, client mods) |
 | **Disk writes** | Savegame in memory *(config isolation planned)* | Temp scratch dir under `/tmp/atlas/` | Full `--dataPath` savegame & logs on disk |
 

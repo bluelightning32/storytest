@@ -8,13 +8,25 @@ namespace Delightful.StoryTest;
 // parameters as valid targets for XML <param> tags.
 #pragma warning disable RCS1263
 /// <summary>
-/// Filters the assets reported by an IAssetOrigin so that it only reports those
-/// who came from a file in the allowlist. Assets are only included if they are
-/// found by original and in allow.
+/// <para>Wraps Vintage Story's <see cref="IAssetOrigin"/> implementations (such
+/// as <c>FolderOrigin</c>) registered in
+/// <c>AssetManager.CustomModOrigins</c>.</para>
+///
+/// <para>Optional in effect: <see cref="FakeServerSystemModHandler"/> wraps
+/// every vanilla origin in this decorator, but setting
+/// <see cref="ServerOptions.DisallowByDefault"/> to <c>false</c> disables
+/// filtering and passes every vanilla asset through from the underlying origin
+/// unmodified.</para>
+///
+/// <para>Filters <c>GetAssets</c> to base filenames in the category's
+/// allowlist. Filtering avoids loading ~14,000 unneeded vanilla blocks and
+/// ~4,400 items and isolates tests from unlisted vanilla assets (verified by
+/// <c>LoadAssets.VSItemsFiltered</c> and
+/// <c>LoadAssets.VSBlocksFiltered</c>).</para>
 /// </summary>
 /// <param name="original">The input origin (place that has assets)</param>
-/// <param name="allow">a list of filename bases (such as egg.json) to allow the
-/// assets for</param>
+/// <param name="allow">A map from asset category to allowed filename bases
+/// (such as <c>egg.json</c>).</param>
 internal class FilterOrigin(IAssetOrigin original,
                             Dictionary<AssetCategory, HashSet<string>> allow)
     : IAssetOrigin {

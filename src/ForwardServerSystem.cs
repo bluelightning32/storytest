@@ -6,7 +6,19 @@ using Vintagestory.Server;
 namespace Delightful.StoryTest;
 
 /// <summary>
-/// Class that forwards all calls to another instance of ServerSystem.
+/// <para>Base wrapper used to replace Vintage Story <c>internal</c>
+/// <see cref="ServerSystem"/> implementations (such as
+/// <c>ServerSystemLoadAndSaveGame</c>) that StoryTest cannot subclass directly
+/// across assembly boundaries.</para>
+///
+/// <para>Required infrastructure for any fake wrapping an <c>internal</c>
+/// <see cref="ServerSystem"/> (not instantiated directly by users).</para>
+///
+/// <para>Copies <c>FrameprofilerName</c> and the <see cref="ServerMain"/>
+/// reference from <see cref="Real"/> and forwards every
+/// <see cref="ServerSystem"/> lifecycle and tick method to <see cref="Real"/>,
+/// so subclasses override only the narrow methods incompatible with unit
+/// tests.</para>
 /// </summary>
 public class ForwardServerSystem : ServerSystem {
   public readonly ServerSystem Real;

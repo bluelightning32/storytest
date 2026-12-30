@@ -6,6 +6,23 @@ using Vintagestory.Common.Database;
 
 namespace Delightful.StoryTest;
 
+/// <summary>
+/// <para>Replaces Vintage Story's <c>SQLiteDbConnectionv2</c>
+/// (<see cref="IGameDbConnection"/>) inside
+/// <see cref="FakeServerSystemLoadAndSaveGame"/>.</para>
+///
+/// <para>Required whenever <see cref="FakeServerSystemLoadAndSaveGame"/> is
+/// active: <see cref="FakeServerSystemLoadAndSaveGame"/> installs this
+/// connection unconditionally, so users cannot select the real SQLite database
+/// through <see cref="ServerOptions"/>. Using the real SQLite connection would
+/// fail when <c>VintagestoryData/Saves/</c> does not exist or mutate a real
+/// <c>default.vcdbs</c> file across runs.</para>
+///
+/// <para>Stores savegame blobs, chunks, map chunks, and map regions in isolated
+/// per-<see cref="TestServer"/> dictionaries with no SQLite files on disk while
+/// preserving full save/unload/reload round-trips (verified by
+/// <c>BlockAccess.ReloadChunk</c>).</para>
+/// </summary>
 public class FakeGameDbConnection : IGameDbConnection {
   private readonly Dictionary<ulong, byte[]> _chunks = [];
   private readonly Dictionary<ulong, byte[]> _mapChunks = [];

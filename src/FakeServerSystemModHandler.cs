@@ -12,6 +12,25 @@ using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
 
+/// <summary>
+/// <para>Replaces Vintage Story's <see cref="ServerSystemModHandler"/>.</para>
+///
+/// <para>Required: <see cref="TestServer"/> always substitutes this fake in
+/// <c>MaybeReplaceServerSystem</c> so users cannot run the real
+/// <see cref="ServerSystemModHandler"/>. Running with the real system fails all
+/// 13 <c>TestServer</c> unit tests inside <c>ModCompilationContext</c> with
+/// <c>Referenced library not found: Mods/VSCreativeMod.dll</c> because
+/// <c>GamePaths.Binaries</c> points to the test output directory instead of the
+/// Vintage Story installation directory.</para>
+///
+/// <para>Redirects <c>APP_CONTEXT_BASE_DIRECTORY</c> to
+/// <c>$(VINTAGE_STORY)</c> while constructing <see cref="ModLoader"/>,
+/// explicitly loads <c>VSEssentials</c> and <c>VSSurvivalMod</c> without
+/// double-loading copied DLLs, wraps vanilla origins in
+/// <see cref="FilterOrigin"/>, registers <c>CustomAppOrigins</c>, and skips
+/// <c>Lang.Load</c> so translation keys echo as fallback.</para>
+/// </summary>
+// Sealed to satisfy RCS1225 (private constructor).
 sealed class FakeServerSystemModHandler : ServerSystemModHandler {
   private readonly ServerMain _server;
   private readonly ServerOptions _options;

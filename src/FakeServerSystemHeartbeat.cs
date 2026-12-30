@@ -6,9 +6,21 @@ using Vintagestory.Server;
 namespace Delightful.StoryTest;
 
 /// <summary>
-/// ServerSystemHeartbeat is one of the few systems that can be installed on
-/// ServerMain before the Launch method. It provides a convenient hook to run
-/// arbitrary code early in the launch sequence.
+/// <para>Replaces Vintage Story's <see cref="ServerSystemHeartbeat"/>.</para>
+///
+/// <para>Required: <see cref="TestServer"/> always installs this fake onto
+/// <c>ServerMain.HeartbeatSystem</c> before <see cref="ServerMain.Launch"/> so
+/// users cannot use the real <see cref="ServerSystemHeartbeat"/>. Because
+/// <see cref="ServerMain"/> preserves a pre-assigned <c>HeartbeatSystem</c>
+/// during launch, this is the earliest hook after <c>ServerMain.Systems</c> is
+/// populated. Without it, <c>TestServer.OnBeginInitialization</c> never runs,
+/// all 33 real systems stay active, and every <c>TestServer</c> unit test fails
+/// when <c>ServerSystemLoadAndSaveGame</c> aborts launch on disk setup and
+/// <c>Dispose()</c> times out for 10 seconds.</para>
+///
+/// <para>Exposes the <see cref="BeginInitialization"/> callback so
+/// <see cref="TestServer"/> can substitute fakes and filter
+/// <c>ServerMain.Systems</c> before configuration begins.</para>
 /// </summary>
 class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
 (server) {
