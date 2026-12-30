@@ -57,10 +57,12 @@ public class ServerOptions {
   public bool DisallowByDefault = true;
 
   /// <summary>
-  /// Replacement Logger. Set this to null to rely on the default logging which
-  /// writes to files.
+  /// Replacement logger used by <see cref="TestServer"/>. Defaults to a
+  /// <see cref="TestLogger"/> that captures all Vintage Story log messages in
+  /// memory without writing log files to disk. Set this to <c>null</c> to rely
+  /// on Vintage Story's default file logging.
   /// </summary>
-  public Logger Logger = new NullLogger();
+  public Logger Logger = new TestLogger();
 
   /// <summary>
   /// Server systems allowed to start. Any system that inherits from a type in
@@ -189,5 +191,36 @@ public class ServerOptions {
     return true;
   }
 
-  public void LogToTestContext() { Logger = new TestContextLogger(); }
+  /// <summary>
+  /// Enables forwarding Vintage Story logs to <paramref name="writeLine"/>
+  /// (for example, MSTest's <c>TestContext.WriteLine</c>, xUnit's
+  /// <c>ITestOutputHelper.WriteLine</c>, NUnit's
+  /// <c>TestContext.Out.WriteLine</c>, or <c>Console.WriteLine</c>).
+  /// </summary>
+  /// <param name="writeLine">Callback invoked with each formatted log
+  /// line.</param>
+  public void LogTo(Action<string> writeLine) {
+    ArgumentNullException.ThrowIfNull(writeLine);
+    if (Logger is not TestLogger testLogger) {
+      testLogger = new TestLogger();
+      Logger = testLogger;
+    }
+    testLogger.EnableOutput(writeLine, true);
+  }
+
+  /// <summary>
+  /// Convenience wrapper around <see cref="LogTo"/> that forwards Vintage
+  /// Story logs to the active test framework's static <c>TestContext</c>
+  /// (MSTest 3.8+/4, NUnit 3/4, xUnit v3, or TUnit) detected at runtime.
+  /// Throws <see cref="InvalidOperationException"/> if no supported framework
+  /// context is loaded; use <see cref="LogTo"/> directly in those
+  /// environments.
+  /// </summary>
+  public void LogToTestContext() {
+    if (Logger is not TestLogger testLogger) {
+      testLogger = new TestLogger();
+      Logger = testLogger;
+    }
+    testLogger.EnableTestContextLogging(true);
+  }
 }

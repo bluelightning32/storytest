@@ -23,6 +23,13 @@ public class TestServer : IDisposable {
 
   public ICoreServerAPI Api => (ICoreServerAPI)Server.Api;
 
+  /// <summary>
+  /// Gets the <see cref="TestLogger"/> attached to this server (or <c>null</c>
+  /// if <see cref="ServerOptions.Logger"/> was replaced with a non-StoryTest
+  /// logger).
+  /// </summary>
+  public TestLogger Logger => Options.Logger as TestLogger;
+
   public ServerSystem[] Systems {
     get { return Server.Systems; }
   private

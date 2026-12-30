@@ -231,23 +231,70 @@ using TestServer server = new(options);
 
 Keep allowlists narrow when startup speed matters, or set `options.DisallowByDefault = false` when a test needs broad vanilla content. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items at startup (for example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded).
 
-### Logging to MSTest Output
+### Inspecting and Forwarding Vintage Story Logs (`TestLogger`)
 
-`ServerOptions.Logger` defaults to a silent logger so routine Vintage Story startup messages do not clutter test output. Call `options.LogToTestContext()` to route Vintage Story logs into MSTest's `TestContext` when debugging a failing test:
+By default, `ServerOptions` uses [TestLogger](../src/TestLogger.cs), which captures every Vintage Story log message in memory without writing log files or cluttering test output. Through `server.Logger`, tests can inspect immutable snapshots of captured log entries, attach logs to failure messages with `FormatCapturedLogs()`, disable capture, or forward logs to test output.
+
+To forward logs without passing a callback, call `options.LogToTestContext()` or `server.Logger.EnableTestContextLogging(replayCaptured)`. They check loaded assemblies at runtime for a supported test framework's static `TestContext` (MSTest 3.8+/4, NUnit 3/4, xUnit v3, or TUnit) without adding any test-framework dependency to StoryTest. If none is loaded, such as under xUnit v2 or older MSTest, they throw `InvalidOperationException`. In those frameworks, pass a writer callback directly to `options.LogTo(writeLine)` or `server.Logger.EnableOutput(writeLine, replayCaptured)`:
 
 ```csharp
 ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
-// Forward Vintage Story startup and runtime logs to MSTest output.
-options.LogToTestContext();
+// Optional: forward all startup and runtime logs immediately.
+// options.LogToTestContext();
+// Or pass an explicit writer (xUnit v2 ITestOutputHelper, Console, etc.):
+// options.LogTo(output.WriteLine);
 
 using TestServer server = new(options);
+
+// Attach all captured Vintage Story logs to an assertion failure message
+// (works in MSTest, xUnit, and NUnit while keeping passing tests quiet).
+Block granite =
+    server.World.GetBlock(new AssetLocation("game:rock-granite"));
+Assert.IsNotNull(
+    granite,
+    "Expected game:rock-granite to load:\n" +
+        server.Logger.FormatCapturedLogs());
+ImmutableList<LogEntry> notifications =
+    server.Logger.GetEntries(EnumLogType.Notification);
+
+// Turn on output mid-test:
+// - pass true to replay all previously captured logs plus future logs
+// - pass false to emit only new logs going forward
+server.Logger.EnableTestContextLogging(true);
+// Generic equivalent:
+// server.Logger.EnableOutput(output.WriteLine, true);
+
+// Optional: disable in-memory string capture in long-running stress tests.
+server.Logger.CaptureLogs = false;
+```
+
+In MSTest, you can also dump all captured logs to test output automatically whenever *any* assertion in a test fails—while keeping passing tests completely silent—by replaying captured logs inside `[TestCleanup]`:
+
+```csharp
+[TestClass]
+public class MyModTests {
+  // MSTest populates TestContext before each test and preserves
+  // CurrentTestOutcome inside [TestCleanup].
+  public TestContext TestContext { get; set; }
+  private TestServer _server;
+
+  [TestCleanup]
+  public void Cleanup() {
+    if (TestContext.CurrentTestOutcome != UnitTestOutcome.Passed) {
+      // Replay every captured Vintage Story log line into the failed test's
+      // output before disposing the server.
+      _server?.Logger?.EnableTestContextLogging(true);
+    }
+    _server?.Dispose();
+  }
+}
 ```
 
 ---
 
 ## 5. Working With Worlds, Chunks, Saves, and Players
 
-[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`) and `World` (`IWorldAccessor`), plus deterministic helpers for chunk loading, saving, and fake players.
+[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, and fake players.
 
 ### Deterministic Chunk Loading and Saving
 
@@ -392,8 +439,8 @@ To fix that, add `AssemblySearchPaths` and `CreateSymbolicLinksForCopyLocalIfPos
 
 Before changing asset paths, confirm whether StoryTest found your mod's `assets/` folder or whether a JSON typo caused the `null`:
 
-1. Call `options.LogToTestContext()` and find the `External Origins in load order:` notification. Every discovered mod asset root appears there prefixed with `arg@` (and is also returned by `new ServerOptions().ResolvePaths()`).
-2. If your mod's parent folder containing `assets/` **is** listed as `arg@...`, StoryTest already found your folder. Check the logged errors and warnings for JSON parse/schema issues or typos in the asset code.
+1. Inspect `server.Logger.Entries` (or call `options.LogToTestContext()` / `options.LogTo(...)`) and find the `External Origins in load order:` notification. Every discovered mod asset root appears there prefixed with `arg@` (and is also returned by `new ServerOptions().ResolvePaths()`).
+2. If your mod's parent folder containing `assets/` **is** listed as `arg@...`, StoryTest already found your folder. Check `server.Logger.Errors` and `server.Logger.Warnings` for JSON parse/schema errors or typos in the asset code.
 3. If your mod's folder is **missing** from `arg@...` (and from `ResolvePaths()`), your repository layout placed `assets/` outside the paths StoryTest searches.
 
 For every loaded assembly, StoryTest checks these candidate parent directories for an `assets/` folder:
@@ -421,7 +468,7 @@ using TestServer server = new(options);
 
 - **Symptom**: `TestServer` boots cleanly, but `server.Api.ModLoader.GetModSystem<MyModSystem>()` returns `null`.
 - **Cause**: `modinfo.json` was missing from the test project's compiled output directory, so Vintage Story's mod loader did not treat that directory as a mod folder.
-- **How to confirm via logs**: Call `options.LogToTestContext()` and check the `Mods, sorted by dependency:` line. When `modinfo.json` is missing, your mod's `modid` will not appear in that list.
+- **How to confirm via logs**: Inspect `server.Logger.Entries` (or call `options.LogToTestContext()` / `options.LogTo(...)`) and check the `Mods, sorted by dependency:` line. When `modinfo.json` is missing, your mod's `modid` will not appear in that list.
 
 Check your test project's build output directory on disk (for example, `MyMod.Tests/bin/Debug/net10.0/` or `test/bin/Debug/net10.0/`) and verify that **both** `modinfo.json` and your compiled mod DLL (`MyMod.dll`) are present side by side. If `modinfo.json` is missing, ensure your mod project marks `<Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />` (as in `vsmodtemplate`) or add the `CopyModInfo` `<Target>` shown in Section 2.
 
