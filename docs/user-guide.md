@@ -8,7 +8,7 @@ This guide explains how to add StoryTest to a Vintage Story mod project and writ
 
 Testing Vintage Story mod code against hand-written mocks breaks easily whenever the game changes asset formats, variant expansion, or chunk storage. Starting a full Vintage Story server for every unit test is just as impractical. Booting every base-game block, item, recipe, and worldgen asset takes six to twelve seconds and touches real save files on disk.
 
-StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the vanilla assets each test needs. Base-game assets are allowlisted by filename and savegames stay in memory. After Just-In-Time (JIT) warmup, an isolated `TestServer` boots in ~0.35–0.55 s with narrow vanilla allowlists.
+StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the vanilla assets each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, an isolated `TestServer` boots in ~0.35–0.55 s with narrow vanilla allowlists.
 
 ---
 
@@ -149,7 +149,7 @@ public class MyModTests {
 
 ## 3. Sharing vs. Isolating `TestServer` Instances
 
-Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest completes background startup work and disposes the underlying server cleanly.
+Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest completes background startup work, removes its isolated temporary data folder, and disposes the underlying server cleanly.
 
 - **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`.
 - **Shared `TestServer` (amortized startup)**: Creating one `TestServer` in MSTest's `[AssemblyInitialize]` (or `[ClassInitialize]`) and calling `Dispose()` in `[AssemblyCleanup]` (or `[ClassCleanup]`) pays startup once across the entire suite. That works well for read-only tests and even for tests that modify world chunks (as Haven does), provided each test uses separate coordinates or resets modified chunks.

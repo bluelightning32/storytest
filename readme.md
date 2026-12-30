@@ -12,7 +12,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 
 ## What StoryTest Offers
 
-- **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default it starts a focused subset of 5 of 33 server subsystems (3 replaced by test-friendly fakes) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
+- **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default it starts a focused subset of 5 of 33 server subsystems (4 replaced by test-friendly fakes) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
 - **Allowlisted vanilla assets — speed vs. explicit setup**: Every asset belonging to the mod under test loads automatically, while vanilla survival assets are excluded unless listed by filename. Skipping ~14,000 unneeded vanilla blocks and ~4,400 items speeds up startup by roughly 10×. Because vanilla assets are excluded by default, each test must list any vanilla blocks, items, or recipes it uses. Vanilla assets also depend on companion assets in other categories, such as a block looking up an item it drops or produces at startup. Loading broad sets of vanilla blocks without their companion items can therefore cause unrelated vanilla blocks to fail during startup.
 - **In-memory worlds with deterministic chunk loading**: World saves stay strictly in memory rather than modifying real Vintage Story save files on disk, so each test starts clean. Tests can pause background chunk loading and trigger chunk loads or saves synchronously on demand, avoiding flaky `Thread.Sleep` waits.
 - **Works with any .NET test framework**: StoryTest is a plain .NET library that drops into MSTest, xUnit, or NUnit inside `dotnet test` and IDE test explorers. It also ships a small optional log helper for MSTest. Unlike Atlas (which requires xUnit v2 or its standalone CLI) or VinTest (which uses a custom in-game runner outside `dotnet test`), mod authors keep whichever .NET test framework they already use.
@@ -92,7 +92,7 @@ All timings below were measured on the same Linux workstation against Vintage St
 | **Headless / offline CI** | Yes (no display, no login) | Yes (no display, no login) | No (needs display/OpenGL + cached VS login) |
 | **Code coverage** | Yes (Coverlet via `dotnet test --collect`) | Yes (Coverlet via `dotnet test --collect`) | No built-in runner coverage (runs outside `dotnet test`) |
 | **Client coverage** | Planned: headless `ShapeTesselator` + `TextureAtlas` | Decoded server-to-client observation tools (`ITestPlayer.Client`); no client process or client mod code | Full real client (OpenGL, GUI, audio, client mods) |
-| **Disk writes** | Savegame in memory *(config isolation planned)* | Temp scratch dir under `/tmp/atlas/` | Full `--dataPath` savegame & logs on disk |
+| **Disk writes** | Savegame and config in memory; isolated scratch folder under test output | Temp scratch dir under `/tmp/atlas/` | Full `--dataPath` savegame & logs on disk |
 
 ### Features Supported by Atlas and VinTest (Verified in Real Mods)
 

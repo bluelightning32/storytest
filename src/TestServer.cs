@@ -16,6 +16,22 @@ using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
 
+/// <summary>
+/// <para>Hosts a real Vintage Story <see cref="ServerMain"/> inside a .NET unit
+/// test process, mirroring the startup, main loop, and shutdown orchestration
+/// normally performed by <c>ServerProgram</c> and <c>ServerMain</c>.</para>
+///
+/// <para>Wherever Vintage Story already encapsulates behavior in a
+/// <see cref="ServerSystem"/> or interface, <see cref="TestServer"/> installs a
+/// fake subsystem (<see cref="FakeServerSystemHeartbeat"/>,
+/// <see cref="FakeServerSystemModHandler"/>,
+/// <see cref="FakeServerSystemLoadConfig"/>,
+/// <see cref="FakeServerSystemLoadAndSaveGame"/>,
+/// <see cref="FakeGameDbConnection"/>). Only process-level bootstrap/teardown
+/// steps that happen outside <see cref="ServerSystem"/> hooks (or that sleep
+/// on wall-clock time in real <c>ServerMain</c>) live directly in this
+/// class.</para>
+/// </summary>
 public class TestServer : IDisposable {
   public ServerMain Server;
   public readonly ServerOptions Options;
@@ -36,6 +52,8 @@ public class TestServer : IDisposable {
     set { Server.Systems = value; }
   }
 
+  private bool _disposed;
+
   public TestServer() : this(new ServerOptions()) {}
 
   public TestServer(ServerOptions options) {
@@ -43,25 +61,31 @@ public class TestServer : IDisposable {
     string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
 
     SetVSAssetsPath(vsPath);
+    TestServerScope.Instance.Acquire(this);
 
-    // GamePaths.Logs points to a directory relative to the application base.
-    // Even the NullLogger tries to archive old log files in the log directory.
-    // So the directory must be created first.
-    Directory.CreateDirectory(GamePaths.Logs);
+    try {
+      // GamePaths.Logs points to a directory relative to the application base.
+      // Even the NullLogger tries to archive old log files in the log
+      // directory. So the directory must be created first.
+      Directory.CreateDirectory(GamePaths.Logs);
 
-    ServerMain.Logger = options.Logger;
+      ServerMain.Logger = options.Logger;
 
-    string[] rawArgs = [];
-    ServerProgramArgs programArgs = new();
-    Server =
-        new(options.ServerArgs, rawArgs, programArgs,
-            false) {// This would normally be set by ServerProgram.Main.
-                    exitState = new GameExitState(), ReducedServerThreads = true
-        };
+      string[] rawArgs = [];
+      ServerProgramArgs programArgs = new();
+      Server = new(options.ServerArgs, rawArgs, programArgs,
+                   false) {// This would normally be set by ServerProgram.Main.
+                           exitState = new GameExitState(),
+                           ReducedServerThreads = true
+      };
 
-    FakeMain(vsPath);
+      FakeMain(vsPath);
 
-    FakeLaunch(vsPath);
+      FakeLaunch(vsPath);
+    } catch {
+      TestServerScope.Instance.Release(this);
+      throw;
+    }
   }
 
   /// <summary>
@@ -75,14 +99,23 @@ public class TestServer : IDisposable {
   }
 
   public void Dispose() {
-    // ServerMain schedules BuildServerAssetsPacket on TyronThreadPool. The
-    // ServerMain Dispose method does not wait for the task to finish, and it
-    // nulls out the Logger field. When BuildServerAssetsPacket runs, it can try
-    // to access the null logger and throw an exception. To workaround this,
-    // wait for BuildServerAssetsPacket to finish before tearing down the
-    // server.
-    WaitOnBuildServerAssetsPacket();
-    Server.Dispose();
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+
+    try {
+      // ServerMain schedules BuildServerAssetsPacket on TyronThreadPool. The
+      // ServerMain Dispose method does not wait for the task to finish, and it
+      // nulls out the Logger field. When BuildServerAssetsPacket runs, it can
+      // try to access the null logger and throw an exception. To workaround
+      // this, wait for BuildServerAssetsPacket to finish before tearing down
+      // the server.
+      WaitOnBuildServerAssetsPacket();
+      Server.Dispose();
+    } finally {
+      TestServerScope.Instance.Release(this);
+    }
     GC.SuppressFinalize(this);
   }
 
@@ -176,6 +209,8 @@ public class TestServer : IDisposable {
           FakeServerSystemModHandler.Install(Server, Options, vsPath);
       fakeSystem.OnLoadAssetsDone += OnLoadAssetsDone;
       serverSystem = fakeSystem;
+    } else if (serverSystem.GetType() == typeof(ServerSystemLoadConfig)) {
+      serverSystem = new FakeServerSystemLoadConfig(Server);
     } else if (serverSystem.GetType().Name == "ServerSystemLoadAndSaveGame") {
       // ServerSystemLoadAndSaveGame is a VS internal class, which is not
       // accessible in this context. So the type name was checked isntead.
