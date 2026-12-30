@@ -18,15 +18,16 @@ namespace Delightful.StoryTest;
 /// fail when <c>VintagestoryData/Saves/</c> does not exist or mutate a real
 /// <c>default.vcdbs</c> file across runs.</para>
 ///
-/// <para>Stores savegame blobs, chunks, map chunks, and map regions in isolated
-/// per-<see cref="TestServer"/> dictionaries with no SQLite files on disk while
-/// preserving full save/unload/reload round-trips (verified by
-/// <c>BlockAccess.ReloadChunk</c>).</para>
+/// <para>Stores savegame blobs, chunks, map chunks, map regions, and player
+/// data in isolated per-<see cref="TestServer"/> dictionaries with no SQLite
+/// files on disk while preserving full save/unload/reload round-trips (verified
+/// by <c>BlockAccess.ReloadChunk</c>).</para>
 /// </summary>
 public class FakeGameDbConnection : IGameDbConnection {
   private readonly Dictionary<ulong, byte[]> _chunks = [];
   private readonly Dictionary<ulong, byte[]> _mapChunks = [];
   private readonly Dictionary<ulong, byte[]> _mapRegions = [];
+  private readonly Dictionary<string, byte[]> _playerData = [];
   private byte[] _gameData = null;
 
   public bool IsReadOnly => false;
@@ -66,6 +67,7 @@ public class FakeGameDbConnection : IGameDbConnection {
     _chunks.Clear();
     _mapChunks.Clear();
     _mapRegions.Clear();
+    _playerData.Clear();
     GC.SuppressFinalize(this);
   }
 
@@ -115,17 +117,18 @@ public class FakeGameDbConnection : IGameDbConnection {
   }
 
   public byte[] GetPlayerData(string playeruid) {
-    throw new NotImplementedException();
+    _playerData.TryGetValue(playeruid, out byte[] value);
+    return value;
   }
 
   public bool IntegrityCheck() { throw new NotImplementedException(); }
 
   public bool MapChunkExists(ulong position) {
-    throw new NotImplementedException();
+    return _mapChunks.ContainsKey(position);
   }
 
   public bool MapRegionExists(ulong position) {
-    throw new NotImplementedException();
+    return _mapRegions.ContainsKey(position);
   }
 
   public bool OpenOrCreate(string filename, ref string errorMessage,
@@ -157,7 +160,11 @@ public class FakeGameDbConnection : IGameDbConnection {
   }
 
   public void SetPlayerData(string playeruid, byte[] data) {
-    throw new NotImplementedException();
+    if (data == null) {
+      _playerData.Remove(playeruid);
+      return;
+    }
+    _playerData[playeruid] = data;
   }
 
   public event Action GameSaved;
