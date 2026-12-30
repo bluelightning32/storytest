@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 using Vintagestory;
 using Vintagestory.API.Common;
@@ -271,6 +275,103 @@ public class ServerOptions {
   /// </summary>
   public bool IsModSystemAllowed(Type modSystemType) {
     return IsTypeAllowed(modSystemType, AllowModSystems, DenyModSystems);
+  }
+
+  /// <summary>
+  /// Validates JSON syntax across all <c>*.json</c> files found under the mod
+  /// asset directories returned by <see cref="ResolvePaths"/> without starting
+  /// Vintage Story, and returns any syntax errors found.
+  /// </summary>
+  public ImmutableList<JsonValidationError> FindJsonErrors() {
+    ImmutableList<JsonValidationError>.Builder errors =
+        ImmutableList.CreateBuilder<JsonValidationError>();
+    foreach (string file in EnumerateModJsonFiles()) {
+      ValidateSingleJsonFile(file, errors);
+    }
+    return errors.ToImmutable();
+  }
+
+  /// <summary>
+  /// Validates JSON syntax across all <c>*.json</c> files found under the mod
+  /// asset directories returned by <see cref="ResolvePaths"/> without starting
+  /// Vintage Story. Throws <see cref="InvalidDataException"/> if any file fails
+  /// to parse or contains trailing non-comment text, and returns the total
+  /// number of validated files.
+  /// </summary>
+  public int ValidateJsonFiles() {
+    int validated = 0;
+    ImmutableList<JsonValidationError>.Builder errors =
+        ImmutableList.CreateBuilder<JsonValidationError>();
+    foreach (string file in EnumerateModJsonFiles()) {
+      ValidateSingleJsonFile(file, errors);
+      ++validated;
+    }
+
+    if (errors.Count > 0) {
+      string details =
+          string.Join(Environment.NewLine,
+                      errors.Select(e => $"  {e.FilePath}: {e.Message}"));
+      throw new InvalidDataException(
+          $"JSON validation failed for {errors.Count} file(s):" +
+          Environment.NewLine + details);
+    }
+    return validated;
+  }
+
+  private IEnumerable<string> EnumerateModJsonFiles() {
+    HashSet<string> seen = new(StringComparer.Ordinal);
+    foreach (string origin in ResolvePaths()) {
+      if (string.IsNullOrWhiteSpace(origin) || !Directory.Exists(origin)) {
+        continue;
+      }
+
+      // Scan origin/assets/ and origin/modinfo.json when an assets/ folder
+      // exists so build outputs (bin/, obj/) sitting next to assets/ in
+      // vsmodtemplate layouts are not scanned as mod assets.
+      string assetsDir = Path.Combine(origin, "assets");
+      if (Directory.Exists(assetsDir)) {
+        string modInfo = Path.Combine(origin, "modinfo.json");
+        if (File.Exists(modInfo) && seen.Add(Path.GetFullPath(modInfo))) {
+          yield return modInfo;
+        }
+        foreach (string file in Directory.EnumerateFiles(
+                     assetsDir, "*.json", SearchOption.AllDirectories)) {
+          if (seen.Add(Path.GetFullPath(file))) {
+            yield return file;
+          }
+        }
+      } else {
+        foreach (string file in Directory.EnumerateFiles(
+                     origin, "*.json", SearchOption.AllDirectories)) {
+          if (seen.Add(Path.GetFullPath(file))) {
+            yield return file;
+          }
+        }
+      }
+    }
+  }
+
+  private static void
+  ValidateSingleJsonFile(string file,
+                         ImmutableList<JsonValidationError>.Builder errors) {
+    try {
+      using StreamReader stream = File.OpenText(file);
+      using JsonTextReader reader = new(stream);
+      JsonLoadSettings settings =
+          new() { CommentHandling = CommentHandling.Ignore };
+      JToken.ReadFrom(reader, settings);
+      while (reader.Read()) {
+        if (reader.TokenType != JsonToken.Comment) {
+          errors.Add(new JsonValidationError(
+              file,
+              $"Unexpected trailing JSON token '{reader.TokenType}' at line " +
+                  $"{reader.LineNumber}, position {reader.LinePosition}."));
+          return;
+        }
+      }
+    } catch (JsonException ex) {
+      errors.Add(new JsonValidationError(file, ex.Message));
+    }
   }
 
   private static bool IsTypeAllowed(Type type, List<Type> allowList,

@@ -90,7 +90,7 @@ Four pieces make either project layout work automatically:
 
 ### A First Unit Test
 
-The test class below verifies that your `ModSystem` and custom item load, and then places a vanilla granite block in an in-memory chunk:
+The test class below checks JSON syntax across your mod's files, verifies that your `ModSystem` and custom item load, and then places a vanilla granite block in an in-memory chunk:
 
 ```csharp
 using Delightful.StoryTest;
@@ -106,6 +106,16 @@ namespace MyMod.Tests;
 // ([TestFixture] / [Test]) equivalents.
 [TestClass]
 public class MyModTests {
+  [TestMethod]
+  public void ModJsonFilesAreValid() {
+    // Tier 0 parses every *.json file in your mod's assets/ (plus
+    // modinfo.json) to check JSON syntax and reject trailing non-comment text,
+    // without starting Vintage Story. It does not check Vintage Story schemas
+    // or asset references; use Tier 1+ tests for those.
+    int count = new ServerOptions().ValidateJsonFiles();
+    Assert.IsGreaterThan(0, count);
+  }
+
   [TestMethod]
   public void LoadsModSystemAndCustomItem() {
     // Tier 1 (AssetsOnly) loads mod code and assets without chunks or
@@ -158,7 +168,7 @@ Starting Vintage Story features a test never uses slows down the test suite with
 
 | Tier | How to Start | Warm Speed (Cold First Run) | What Is Available | Best For |
 | --- | --- | --- | --- | --- |
-| **0 — Asset paths only** | `new ServerOptions().ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders (without starting Vintage Story) | [Discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout) for raw file checks or asset scans. |
+| **0 — JSON & asset paths only** | `new ServerOptions().ValidateJsonFiles()` or `ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders plus built-in JSON syntax validation (without starting Vintage Story) | [Validating mod JSON syntax](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=ValidateJsonFilesAcceptsValidJsonAndRejectsSyntaxErrors) and [discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout). |
 | **1 — Assets & mod systems** | `ServerOptions.AssetsOnly()` | ~135 ms (~805 ms cold) | Mod code (`ModSystem`s), all mod assets, allowlisted base-game assets, resolved drops and recipes, calendar, zero background threads | Verifying `ModSystem` startup and custom items (like `LoadsModSystemAndCustomItem` above), [block drops and properties](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=AssetsOnlyTierBootsCleanlyWithZeroThreadsAndZeroErrors), and [filtered vanilla items](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered). |
 | **2 — In-memory world** | `ServerOptions.WithWorld()` | ~221 ms (~963 ms cold) | Tier 1 plus an in-memory world, chunk loading/saving, chat commands, entities, physics, inventories, and runtime world systems | [Block placement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [chunk save/reload persistence](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk). |
 
@@ -248,7 +258,7 @@ Every tier corresponds to a helper on [ServerOptions](../src/ServerOptions.cs):
 
 | Tier | How to Configure | Notes |
 | --- | --- | --- |
-| **Tier 0** | `new ServerOptions().ResolvePaths()` | Discovers mod `assets/` paths without creating a `TestServer`. |
+| **Tier 0** | `new ServerOptions().ValidateJsonFiles()` or `FindJsonErrors()` | Validates JSON syntax without creating a `TestServer`. |
 | **Tier 1** | `new TestServer(ServerOptions.AssetsOnly())` | Loads mod code, assets, and recipes with zero background threads. |
 | **Tier 2** | `new TestServer(ServerOptions.WithWorld())` | Adds an in-memory world, chunks, commands, entities, and lighting. |
 
@@ -518,7 +528,7 @@ To fix that, add `AssemblySearchPaths` and `CreateSymbolicLinksForCopyLocalIfPos
 Before changing asset paths, confirm whether StoryTest found your mod's `assets/` folder or whether a JSON typo caused the `null`:
 
 1. Inspect `server.Logger.Entries` (or call `options.LogToTestContext()` / `options.LogTo(...)`) and find the `External Origins in load order:` notification. Every discovered mod asset root appears there prefixed with `arg@` (and is also returned by `new ServerOptions().ResolvePaths()`).
-2. If your mod's parent folder containing `assets/` **is** listed as `arg@...`, StoryTest already found your folder. Check `server.Logger.Errors` and `server.Logger.Warnings` for JSON parse/schema errors or typos in the asset code.
+2. If your mod's parent folder containing `assets/` **is** listed as `arg@...`, StoryTest already found your folder. Check `server.Logger.Errors` and `server.Logger.Warnings` for JSON parse/schema errors or typos in the asset code, and run Tier 0 `ValidateJsonFiles()` to verify JSON syntax.
 3. If your mod's folder is **missing** from `arg@...` (and from `ResolvePaths()`), your repository layout placed `assets/` outside the paths StoryTest searches.
 
 For every loaded assembly, StoryTest checks these candidate parent directories for an `assets/` folder:

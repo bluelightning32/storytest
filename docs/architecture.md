@@ -101,7 +101,7 @@ Every fake in StoryTest keeps as much real Vintage Story code running as possibl
 
 ## 5. Catalog of Fake Subsystems
 
-Each fake class documents its full specification in XML doc comments so details stay next to the code. Those comments state which real system it replaces, whether it is required or optional, what it does, and which unit tests fail with the real system. Tier 0 (`ResolvePaths`) does not construct a `TestServer` and uses none of these fakes.
+Each fake class documents its full specification in XML doc comments so details stay next to the code. Those comments state which real system it replaces, whether it is required or optional, what it does, and which unit tests fail with the real system. Tier 0 (`ValidateJsonFiles` / `ResolvePaths`) does not construct a `TestServer` and uses none of these fakes.
 
 | Fake Class | Real Vintage Story Type Replaced | Required By Tier | Pattern |
 | --- | --- | --- | --- |

@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Delightful.StoryTest.Test;
 
 [TestClass]
@@ -36,6 +38,50 @@ public class ServerOptionsTest {
   [TestMethod]
   public void GetModSearchPathsIgnoresEmpyString() {
     Assert.IsEmpty(ServerOptions.GetModSearchPaths(""));
+  }
+
+  [TestMethod]
+  public void ValidateJsonFilesAcceptsValidJsonAndRejectsSyntaxErrors() {
+    string tempRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                                   "json-test-" + Guid.NewGuid().ToString("N"));
+    string assetsDir = Path.Combine(tempRoot, "assets", "samplemod");
+    Directory.CreateDirectory(assetsDir);
+
+    try {
+      File.WriteAllText(Path.Combine(tempRoot, "modinfo.json"),
+                        "{ \"modid\": \"samplemod\" }\n");
+      File.WriteAllText(Path.Combine(assetsDir, "valid.json"),
+                        "// Vintage Story JSON supports comments\n" +
+                            "{ \"code\": \"coin\", \"maxstacksize\": 64 }\n");
+
+      ServerOptions options = new() { AssetOrigins = [tempRoot] };
+      Assert.AreEqual(2, options.ValidateJsonFiles());
+      Assert.IsEmpty(options.FindJsonErrors());
+
+      // Syntax error in JSON file.
+      string brokenPath = Path.Combine(assetsDir, "broken.json");
+      File.WriteAllText(brokenPath, "{ \"code\": \"coin\" \"missing\": 1 }");
+
+      // Extra trailing tokens after valid JSON object.
+      string trailingPath = Path.Combine(assetsDir, "trailing.json");
+      File.WriteAllText(trailingPath, "{ \"code\": \"coin\" } extra");
+
+      ImmutableList<JsonValidationError> errors = options.FindJsonErrors();
+      Assert.HasCount(2, errors);
+      Assert.Contains((JsonValidationError e) => e.FilePath == brokenPath,
+                      errors);
+      Assert.Contains((JsonValidationError e) => e.FilePath == trailingPath,
+                      errors);
+
+      InvalidDataException ex = Assert.ThrowsExactly<InvalidDataException>(
+          () => options.ValidateJsonFiles());
+      Assert.Contains("broken.json", ex.Message);
+      Assert.Contains("trailing.json", ex.Message);
+    } finally {
+      if (Directory.Exists(tempRoot)) {
+        Directory.Delete(tempRoot, true);
+      }
+    }
   }
 
   [TestMethod]
