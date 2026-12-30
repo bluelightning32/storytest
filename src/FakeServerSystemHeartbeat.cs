@@ -18,9 +18,8 @@ namespace Delightful.StoryTest;
 /// when <c>ServerSystemLoadAndSaveGame</c> aborts launch on disk setup and
 /// <c>Dispose()</c> times out for 10 seconds.</para>
 ///
-/// <para>Exposes the <see cref="BeginInitialization"/> callback so
-/// <see cref="TestServer"/> can substitute fakes and filter
-/// <c>ServerMain.Systems</c> before configuration begins, and omits
+/// <para>Exposes <see cref="BeginInitialization"/> and
+/// <see cref="BeginRunGame"/> callbacks for <see cref="TestServer"/> and omits
 /// <c>base.OnBeginRunGame()</c> so <see cref="ServerSystemHeartbeat"/> never
 /// writes <c>serverconfig.json</c> to disk or attempts master-server
 /// registration.</para>
@@ -28,6 +27,7 @@ namespace Delightful.StoryTest;
 class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
 (server) {
   public Action BeginInitialization = null;
+  public Action BeginRunGame = null;
 
   public static FakeServerSystemHeartbeat Install(ServerMain server) {
     FakeServerSystemHeartbeat result = new(server);
@@ -42,5 +42,5 @@ class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
     base.OnBeginInitialization();
   }
 
-  public override void OnBeginRunGame() {}
+  public override void OnBeginRunGame() { BeginRunGame?.Invoke(); }
 }

@@ -253,6 +253,7 @@ public class TestServer : IDisposable {
     FakeServerSystemHeartbeat heartBeat =
         FakeServerSystemHeartbeat.Install(Server);
     heartBeat.BeginInitialization += () => OnBeginInitialization(vsPath);
+    heartBeat.BeginRunGame += OnBeginRunGame;
 
     Server.Launch();
 
@@ -311,8 +312,15 @@ public class TestServer : IDisposable {
     Systems = [..newSystems];
 
     // ServerMain.Launch populates Serverthreads before Initialization and
-    // starts every thread right after RunGame. Strip individual threads whose
-    // owning ServerSystem was excluded above.
+    // starts every thread right after RunGame. Strip all threads when
+    // StartServerThreads is false, or strip individual threads whose owning
+    // ServerSystem was excluded above.
+    if (!Options.StartServerThreads) {
+      Server.Serverthreads.Clear();
+      Server.ServerThreadLoops.Clear();
+      return;
+    }
+
     if (!hasRelight) {
       // The Relight thread stops the server if ServerSystemRelight is absent.
       RemoveServerThread("Relight");
@@ -342,6 +350,21 @@ public class TestServer : IDisposable {
     }
     if (!hasChunkThreadSystem) {
       RemoveServerThread("chunkdbthread");
+    }
+  }
+
+  /// <summary>
+  /// Runs from <see cref="FakeServerSystemHeartbeat.OnBeginRunGame"/> right
+  /// before <see cref="ServerMain.Launch"/> starts <c>Serverthreads</c>.
+  /// Removes any threads registered after <see cref="OnBeginInitialization"/>
+  /// by <see cref="ModSystem"/> calls to <c>AddServerThread</c> (such as
+  /// <c>PathfindingAsync</c> or <c>LeafBlockDecay</c>) when
+  /// <see cref="ServerOptions.StartServerThreads"/> is false.
+  /// </summary>
+  private void OnBeginRunGame() {
+    if (!Options.StartServerThreads) {
+      Server.Serverthreads.Clear();
+      Server.ServerThreadLoops.Clear();
     }
   }
 
@@ -390,7 +413,7 @@ public class TestServer : IDisposable {
   /// Backward-compatibility fallbacks for callers using custom
   /// <see cref="ServerOptions"/> that explicitly exclude
   /// <see cref="ServerSystemBlockSimulation"/> or <c>ServerSystemCalendar</c>.
-  /// In real Vintage Story (and by default in StoryTest),
+  /// In real Vintage Story (and in all default StoryTest tiers),
   /// <c>ServerSystemBlockSimulation.OnBeginModsAndConfigReady</c> calls
   /// <c>OnLoadedNative</c> and <c>ServerSystemCalendar.OnBeginConfiguration</c>
   /// constructs <c>GameWorldCalendar</c>, so both blocks below are skipped.

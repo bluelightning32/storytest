@@ -7,7 +7,11 @@ using System.Reflection;
 using Vintagestory;
 using Vintagestory.API.Common;
 using Vintagestory.Common;
+using Vintagestory.Essentials;
+using Vintagestory.GameContent;
 using Vintagestory.Server;
+using Vintagestory.Server.Systems;
+using Vintagestory.ServerMods;
 
 namespace Delightful.StoryTest;
 
@@ -80,8 +84,91 @@ public class ServerOptions {
   /// </summary>
   public List<Type> DenySystems = [typeof(ServerSystemUpnp)];
 
+  /// <summary>
+  /// Mod systems allowed to start from <c>VSEssentials</c>,
+  /// <c>VSSurvivalMod</c>, and loaded mods. Any system that inherits from a
+  /// type in this list is allowed. If a system matches both
+  /// <see cref="AllowModSystems"/> and <see cref="DenyModSystems"/>,
+  /// <see cref="AllowModSystems"/> wins.
+  /// </summary>
+  public List<Type> AllowModSystems = [];
+
+  /// <summary>
+  /// Mod systems to disallow from starting. Any system that inherits from a
+  /// type in this list is removed before <c>ModRunPhase.Pre</c>. If a system
+  /// matches both <see cref="AllowModSystems"/> and
+  /// <see cref="DenyModSystems"/>, <see cref="AllowModSystems"/> wins. Defaults
+  /// to the standard-terrain survival worldgen systems so
+  /// <c>new ServerOptions()</c> matches Tier 2 (<see cref="WithWorld"/>).
+  /// </summary>
+  public List<Type> DenyModSystems = [..StandardWorldGenModSystems];
+
+  /// <summary>
+  /// When true, starts Vintage Story's dedicated server background threads for
+  /// enabled systems. Set to false in asset-only tests (such as
+  /// <see cref="AssetsOnly"/>) so no background server threads are spawned.
+  /// </summary>
+  public bool StartServerThreads = true;
+
   public StartServerArgs ServerArgs =
       new() { PlayStyle = "creativebuilding", WorldType = "superflat" };
+
+  // Survival standard-terrain worldgen systems and their command/effect
+  // dependents require unfiltered worldgen/*.json assets and throw startup
+  // exceptions when DisallowByDefault is true (while doing nothing on
+  // superflat worlds).
+  private static readonly Type[] StandardWorldGenModSystems = [
+    typeof(ModStdWorldGen),
+    typeof(ModSystemDevastationEffects),
+    typeof(GenMaps),
+    typeof(GenLightSurvival),
+    typeof(WgenCommands),
+    typeof(WgenCommandsExt),
+  ];
+
+  /// <summary>
+  /// Tier 1 preset for fast asset, recipe, and mod-loading tests that do not
+  /// need chunks, worldgen, or background server threads.
+  /// </summary>
+  public static ServerOptions AssetsOnly() {
+    return new ServerOptions {
+      DisallowByDefault = true, StartServerThreads = false,
+      AllowSystems =
+          [
+            typeof(FakeServerSystemHeartbeat),
+            typeof(FakeServerSystemModHandler),
+            typeof(FakeServerSystemLoadConfig),
+            typeof(FakeServerSystemLoadAndSaveGame),
+            GetServerSystemType("Vintagestory.Server.ServerSystemCalendar"),
+            GetServerSystemType("Vintagestory.Server.ServerSystemCommands"),
+            typeof(ServerSystemBlockSimulation),
+            typeof(ServerSystemRemapperAssistant),
+            typeof(ServerSystemBlockIdRemapper),
+            typeof(ServerSystemItemIdRemapper),
+            typeof(ServerSystemEntityCodeRemapper), typeof(ServerSystemMonitor)
+          ],
+      DenySystems = [typeof(ServerSystem)],
+      DenyModSystems =
+          [
+                ..StandardWorldGenModSystems,
+                typeof(PathfindingAsync),
+                typeof(LeafBlockDecay),
+                typeof(WorldMapManager),
+                typeof(ModSystemOreMap),
+                typeof(ModSystemEntityOwnership),
+                typeof(WeatherSystemServer),
+                typeof(WeatherSystemCommands),
+                typeof(ModSystemFireFromLightning),
+          ]
+    };
+  }
+
+  /// <summary>
+  /// Tier 2 preset for fast in-memory world tests with allowlisted vanilla
+  /// assets, all safe server systems, all non-worldgen vanilla mod systems,
+  /// and chunk relighting enabled. Equivalent to <c>new ServerOptions()</c>.
+  /// </summary>
+  public static ServerOptions WithWorld() { return new ServerOptions(); }
 
   public string[] ResolvePaths() {
     return AssetOrigins ?? GetDefaultAssetOrigins();
@@ -174,13 +261,27 @@ public class ServerOptions {
   }
 
   public bool IsServerSystemAllowed(Type systemType) {
-    foreach (Type allowed in AllowSystems) {
-      if (allowed.IsAssignableFrom(systemType)) {
+    return IsTypeAllowed(systemType, AllowSystems, DenySystems);
+  }
+
+  /// <summary>
+  /// Returns true if <paramref name="modSystemType"/> should be enabled
+  /// according to <see cref="AllowModSystems"/> and
+  /// <see cref="DenyModSystems"/>.
+  /// </summary>
+  public bool IsModSystemAllowed(Type modSystemType) {
+    return IsTypeAllowed(modSystemType, AllowModSystems, DenyModSystems);
+  }
+
+  private static bool IsTypeAllowed(Type type, List<Type> allowList,
+                                    List<Type> denyList) {
+    foreach (Type allowed in allowList) {
+      if (allowed.IsAssignableFrom(type)) {
         return true;
       }
     }
-    foreach (Type denied in DenySystems) {
-      if (denied.IsAssignableFrom(systemType)) {
+    foreach (Type denied in denyList) {
+      if (denied.IsAssignableFrom(type)) {
         return false;
       }
     }
@@ -219,5 +320,9 @@ public class ServerOptions {
       Logger = testLogger;
     }
     testLogger.EnableTestContextLogging(true);
+  }
+
+  private static Type GetServerSystemType(string fullName) {
+    return typeof(ServerMain).Assembly.GetType(fullName, throwOnError: true);
   }
 }

@@ -9,9 +9,10 @@ namespace Delightful.StoryTest;
 /// <c>ChunkServerThread.serversystems</c> arrays.</para>
 ///
 /// <para>Required whenever a test denies any <see cref="ServerSystem"/>
-/// positioned after <c>HeartbeatSystem</c> (such as <c>ServerUdpNetwork</c>)
-/// or running on <c>ChunkServerThread</c>. Users cannot disable this stub when
-/// denying systems because
+/// positioned after <c>HeartbeatSystem</c> (such as <c>ServerUdpNetwork</c> in
+/// <see cref="ServerOptions.AssetsOnly"/>) or running on
+/// <c>ChunkServerThread</c>. Users cannot disable this stub when denying
+/// systems because
 /// <c>ServerMain.EnterRunPhase(EnumServerRunPhase.Initialization)</c> caches
 /// the <c>Systems</c> array before iterating; without this stub, denying
 /// <c>ServerSystemEntitySimulation</c> fails startup in

@@ -8,7 +8,7 @@ This guide explains how to add StoryTest to a Vintage Story mod project and writ
 
 Testing Vintage Story mod code against hand-written mocks breaks easily whenever the game changes asset formats, variant expansion, or chunk storage. Starting a full Vintage Story server for every unit test is just as impractical. Booting every base-game block, item, recipe, and worldgen asset takes six to twelve seconds and touches real save files on disk.
 
-StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the vanilla assets each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, an isolated `TestServer` boots in ~0.35–0.55 s with narrow vanilla allowlists.
+StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the features each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, an assets-only `TestServer` boots in ~135 ms and an in-memory world server boots in ~221 ms.
 
 ---
 
@@ -108,7 +108,10 @@ namespace MyMod.Tests;
 public class MyModTests {
   [TestMethod]
   public void LoadsModSystemAndCustomItem() {
-    using TestServer server = new();
+    // Tier 1 (AssetsOnly) loads mod code and assets without chunks or
+    // background server threads.
+    ServerOptions options = ServerOptions.AssetsOnly();
+    using TestServer server = new(options);
 
     // Retrieve the mod's ModSystem through the standard ICoreServerAPI.
     MyModSystem modSystem =
@@ -123,8 +126,10 @@ public class MyModTests {
 
   [TestMethod]
   public void PlacesVanillaBlockInInMemoryWorld() {
-    // Allowlist only the vanilla JSON file needed by this test.
-    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    // Tier 2 (WithWorld) enables chunks and world APIs; allowlist only the
+    // vanilla JSON file needed by this test.
+    ServerOptions options = ServerOptions.WithWorld();
+    options.AllowedBlockFiles = ["rock.json"];
     using TestServer server = new(options);
 
     // StoryTest helper: pause Vintage Story's background chunk loader so chunk
@@ -147,11 +152,21 @@ public class MyModTests {
 
 ---
 
-## 3. Sharing vs. Isolating `TestServer` Instances
+## 3. Choosing the Right Vintage Story Subset
 
-Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest completes background startup work, removes its isolated temporary data folder, and disposes the underlying server cleanly.
+Starting Vintage Story features a test never uses slows down the test suite without adding coverage. Pick the smallest tier that supports what your test checks:
 
-- **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`.
+| Tier | How to Start | Warm Speed (Cold First Run) | What Is Available | Best For |
+| --- | --- | --- | --- | --- |
+| **0 — Asset paths only** | `new ServerOptions().ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders (without starting Vintage Story) | [Discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout) for raw file checks or asset scans. |
+| **1 — Assets & mod systems** | `ServerOptions.AssetsOnly()` | ~135 ms (~805 ms cold) | Mod code (`ModSystem`s), all mod assets, allowlisted base-game assets, resolved drops and recipes, calendar, zero background threads | Verifying `ModSystem` startup and custom items (like `LoadsModSystemAndCustomItem` above), [block drops and properties](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=AssetsOnlyTierBootsCleanlyWithZeroThreadsAndZeroErrors), and [filtered vanilla items](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered). |
+| **2 — In-memory world** | `ServerOptions.WithWorld()` | ~221 ms (~963 ms cold) | Tier 1 plus an in-memory world, chunk loading/saving, chat commands, entities, physics, inventories, and runtime world systems | [Block placement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [chunk save/reload persistence](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk). |
+
+### Sharing vs. Isolating `TestServer` Instances
+
+Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest shuts down background threads cleanly and deletes its temporary data folder.
+
+- **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`. After the first test warms up .NET, each fresh Tier 1 or Tier 2 server takes roughly 0.14–0.22 seconds.
 - **Shared `TestServer` (amortized startup)**: Creating one `TestServer` in MSTest's `[AssemblyInitialize]` (or `[ClassInitialize]`) and calling `Dispose()` in `[AssemblyCleanup]` (or `[ClassCleanup]`) pays startup once across the entire suite. That works well for read-only tests and even for tests that modify world chunks (as Haven does), provided each test uses separate coordinates or resets modified chunks.
 
 **Per-test isolated server (disposed by `using`):**
@@ -159,8 +174,9 @@ Tests can either create a fresh `TestServer` per test or share one `TestServer` 
 ```csharp
 [TestMethod]
 public void IsolatedWorldTest() {
-  // Each test can choose its own vanilla asset allowlists.
-  ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+  // Each test can choose its own tier and vanilla asset allowlists.
+  ServerOptions options = ServerOptions.WithWorld();
+  options.AllowedBlockFiles = ["rock.json"];
 
   // 'using' calls Dispose() automatically when the test exits.
   using TestServer server = new(options);
@@ -183,16 +199,16 @@ public class SharedServerFixture {
   [AssemblyInitialize]
   public static void Init(TestContext _) {
     // Boot once for the entire test assembly with all needed vanilla files.
-    ServerOptions options = new() {
-      AllowedBlockFiles = ["rock.json", "bowl-meal.json"],
-      AllowedItemFiles = ["fruit.json"]
-    };
+    ServerOptions options = ServerOptions.WithWorld();
+    options.AllowedBlockFiles = ["rock.json", "fence-free.json"];
+    options.AllowedItemFiles = ["fruit.json"];
     Server = new TestServer(options);
   }
 
   [AssemblyCleanup]
   public static void Cleanup() {
-    // Always dispose the shared server when the assembly finishes.
+    // Always dispose the shared server when the assembly finishes so
+    // background threads stop cleanly and temporary data is removed.
     Server?.Dispose();
   }
 }
@@ -228,11 +244,19 @@ To speed up a large test suite safely, either share one `TestServer` across comp
 
 ## 4. Configuring `ServerOptions`
 
-Calling `new TestServer()` with no arguments uses `new ServerOptions()`, which enables an in-memory world with base-game survival assets excluded by default.
+Every tier corresponds to a helper on [ServerOptions](../src/ServerOptions.cs):
+
+| Tier | How to Configure | Notes |
+| --- | --- | --- |
+| **Tier 0** | `new ServerOptions().ResolvePaths()` | Discovers mod `assets/` paths without creating a `TestServer`. |
+| **Tier 1** | `new TestServer(ServerOptions.AssetsOnly())` | Loads mod code, assets, and recipes with zero background threads. |
+| **Tier 2** | `new TestServer(ServerOptions.WithWorld())` | Adds an in-memory world, chunks, commands, entities, and lighting. |
+
+Calling `new TestServer()` with no arguments uses `new ServerOptions()`, which is equivalent to **Tier 2** (`ServerOptions.WithWorld()`).
 
 ### Allowlisting Base-Game Assets
 
-With the default `DisallowByDefault = true`, every asset from your mod loads automatically, while base-game survival assets load only when their base filename appears on [ServerOptions](../src/ServerOptions.cs). Two base-game categories—`AssetCategory.worldproperties` and `AssetCategory.config`—always load automatically because block variants and vanilla systems depend on them.
+In Tiers 1 and 2 (`DisallowByDefault = true`), every asset from your mod loads automatically. Base-game survival assets load only when their base filename (without folder path) appears on `ServerOptions`. Two base-game categories—`AssetCategory.worldproperties` and `AssetCategory.config`—always load automatically because block variants and vanilla systems depend on them.
 
 To find which filenames to allowlist, locate the asset's JSON file inside `$(VINTAGE_STORY)/assets/survival/` and match its top-level folder to the corresponding `ServerOptions` property:
 
@@ -242,20 +266,29 @@ To find which filenames to allowlist, locate the asset's JSON file inside `$(VIN
 - `assets/survival/entities/.../<file>.json` → `options.OtherAllowedAssetFiles[AssetCategory.entities]`
 - `assets/survival/shapes/.../<file>.json` → `options.OtherAllowedAssetFiles[AssetCategory.shapes]`
 
-Pass only the base filename, omitting subdirectories. For example, `game:fruit-blueberry` is defined in `assets/survival/itemtypes/food/fruit.json` (`"fruit.json"`), `game:rock-granite` is in `assets/survival/blocktypes/stone/rock.json` (`"rock.json"`), and the meaty stew recipe is in `assets/survival/recipes/cooking/meatystew.json` (`"meatystew.json"`). See [VSItemsFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered) and [VSBlocksFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSBlocksFiltered) for working examples:
+Pass only the base filename, omitting subdirectories. For example, `game:fruit-blueberry` is defined in `assets/survival/itemtypes/food/fruit.json` (`"fruit.json"`), `game:rock-granite` is in `assets/survival/blocktypes/stone/rock.json` (`"rock.json"`), and the meaty stew recipe is in `assets/survival/recipes/cooking/meatystew.json` (`"meatystew.json"`):
 
 ```csharp
-// Allowlist only the base-game files referenced by the test.
-ServerOptions options = new() {
-  AllowedItemFiles = ["fruit.json", "egg.json"],
-  AllowedBlockFiles = ["rock.json", "bowl-meal.json"]
-};
+// Start from Tier 1 for fast asset-only tests and allowlist only the
+// base-game files referenced by the test.
+ServerOptions options = ServerOptions.AssetsOnly();
+options.AllowedItemFiles = ["fruit.json", "egg.json"];
+options.AllowedBlockFiles = ["rock.json", "bowl-meal.json"];
 options.OtherAllowedAssetFiles[AssetCategory.recipes] = ["meatystew.json"];
 
 using TestServer server = new(options);
 ```
 
-Keep allowlists narrow when startup speed matters, or set `options.DisallowByDefault = false` when a test needs broad vanilla content. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items at startup (for example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded).
+Keep allowlists narrow when startup speed matters. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items or systems at startup. For example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded.
+
+### Filtering Vanilla `ModSystem`s
+
+Each preset configures which built-in `VSEssentials` and `VSSurvivalMod` `ModSystem`s load:
+
+- `ServerOptions.AssetsOnly()` runs 91 core content, recipe, and gameplay `ModSystem`s while excluding worldgen, weather, map, and background-thread systems (`PathfindingAsync`, `LeafBlockDecay`, `WorldMapManager`, `WeatherSystemServer`, and `ModStdWorldGen` subclasses).
+- `ServerOptions.WithWorld()` runs 99 runtime `ModSystem`s (adding `RoomRegistry`, `PathfindSystem`, `PathfindingAsync`, `POIRegistry`, `EntityPartitioning`, `WeatherSystemServer`, `WorldMapManager`, `ModSystemBlockReinforcement`, `MechanicalPowerMod`, and more) while excluding standard-terrain worldgen (`ModStdWorldGen`, `GenMaps`, `GenLightSurvival`) that expects unfiltered `worldgen/*.json` files.
+
+Tests can override individual `ModSystem` types on any preset using `AllowModSystems` and `DenyModSystems` (matched by inheritance; `AllowModSystems` takes precedence over `DenyModSystems`). Maintainers needing lower-level engine subsystem filtering can consult [architecture.md](architecture.md).
 
 ### Inspecting and Forwarding Vintage Story Logs (`TestLogger`)
 
@@ -318,16 +351,17 @@ public class MyModTests {
 
 ---
 
-## 5. Working With Worlds, Chunks, Saves, and Players
+## 5. Working With Worlds, Chunks, Ticks, Saves, and Players
 
 [TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, tick stepping, and fake players.
 
 ### Deterministic Chunk Loading and Saving
 
-Normally, Vintage Story loads and saves chunks asynchronously on a background thread. Inside a unit test, waiting on background work causes timing races or flaky sleeps. StoryTest lets tests pause that background chunk worker and run pending chunk loads and saves immediately on the test thread (see [GetSetBlockAt](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [ReloadChunk](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk)):
+Normally, Vintage Story loads and saves chunks asynchronously on a background thread. Inside a unit test, waiting on background work causes timing races or flaky sleeps. StoryTest lets tests pause that background chunk worker and run pending chunk loads and saves immediately on the test thread:
 
 ```csharp
-ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+ServerOptions options = ServerOptions.WithWorld();
+options.AllowedBlockFiles = ["rock.json"];
 using TestServer server = new(options);
 
 // StoryTest helper: pause background chunk loading/saving so chunk work only
@@ -360,7 +394,7 @@ Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
 - **`SetChunkDBThreadPaused(bool pause)`**: Pauses or resumes Vintage Story's background chunk loader and saver. When `pause` is `true`, it waits until background chunk work is fully paused and returns whether it was already paused.
 - **`LoadChunksInline()`**: Processes queued chunk load requests synchronously on the test thread and runs their `OnLoaded` callbacks before returning, temporarily pausing background chunk loading if it was running.
 - **`SaveGameInline()`**: Runs a world save immediately on the test thread and writes modified chunks into StoryTest's in-memory save storage. Call `SaveGameInline()` before `UnloadChunkColumn` to test save/unload/reload persistence.
-- **`RunMainTasksUntil(int timeoutMillis, Func<bool> cond)`**: Repeatedly runs queued main-thread callbacks until `cond()` returns `true` or `timeoutMillis` elapses. Use this when waiting for asynchronous work such as block lighting updates.
+- **`RunMainTasksUntil(int timeoutMillis, Func<bool> cond)`**: Repeatedly runs queued main-thread callbacks until `cond()` returns `true` or `timeoutMillis` elapses. Use this when waiting for asynchronous work such as block lighting updates or `PathfindingAsync` requests.
 
 ### Stepping Server Ticks Deterministically
 
@@ -372,7 +406,8 @@ A live Vintage Story server targets roughly 30 ticks per second (about 33.3 ms p
 Pass a larger `stepMillis` (such as 100–250 ms) to advance AI cooldowns or long timers in fewer ticks. Pass a smaller value (such as 33 ms) when a test needs finer movement steps:
 
 ```csharp
-using TestServer server = new();
+ServerOptions options = ServerOptions.WithWorld();
+using TestServer server = new(options);
 
 // Advance simulated server time by 10 ticks of 100 ms (1 simulated second)
 // without waiting in real wall-clock time.
@@ -501,9 +536,10 @@ Note that relative paths passed to `Path.GetFullPath(...)` resolve against `Envi
 ```csharp
 // Resolve relative to AppContext.BaseDirectory (e.g., test/bin/Debug/net10.0/)
 // so four ".." steps climb back to the repository root's resources/ folder.
+ServerOptions options = ServerOptions.AssetsOnly();
 string resourcesDir =
     Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../resources"));
-ServerOptions options = new() { AssetOrigins = [resourcesDir] };
+options.AssetOrigins = [resourcesDir];
 using TestServer server = new(options);
 ```
 
@@ -544,19 +580,16 @@ Check your test project's build output directory on disk (for example, `MyMod.Te
 ### Base-Game Block or Item Is `null`, or a Vanilla Block Fails at Startup
 
 - **Symptom**: `server.World.GetBlock(new AssetLocation("game:..."))` or `GetItem(...)` returns `null`, or a vanilla block logs a missing-item error during startup.
-- **Cause**: Base-game survival assets are excluded unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items (such as `BlockCheeseCurdsBundle` expecting its cheese item).
+- **Cause**: Tiers 1 and 2 exclude base-game survival assets unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items (such as `BlockCheeseCurdsBundle` expecting its cheese item).
 
 For example, `game:rock-granite` is defined in `$(VINTAGE_STORY)/assets/survival/blocktypes/stone/rock.json`, and its drop `game:stone-granite` is defined in `$(VINTAGE_STORY)/assets/survival/itemtypes/resource/stone.json`:
 
 ```csharp
-ServerOptions options = new() {
-  AllowedBlockFiles = ["rock.json"],
-  AllowedItemFiles = ["stone.json"]
-};
+ServerOptions options = ServerOptions.WithWorld();
+options.AllowedBlockFiles = ["rock.json"];
+options.AllowedItemFiles = ["stone.json"];
 using TestServer server = new(options);
 ```
-
-If a test depends on many base-game files, set `options.DisallowByDefault = false` to load every vanilla asset together.
 
 ### `dotnet test` Fails With a Microsoft.Testing.Platform Error on .NET 10
 

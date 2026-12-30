@@ -1,7 +1,9 @@
+using System.Linq;
 using System.Reflection;
 
 using Delightful.StoryTest.Extensions;
 
+using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.Common.Database;
 using Vintagestory.Server;
@@ -26,9 +28,11 @@ namespace Delightful.StoryTest;
 /// <para>Overrides <see cref="OnBeginConfiguration"/> to back
 /// <c>ChunkServerThread.GameDatabase</c> with an in-memory
 /// <see cref="FakeGameDbConnection"/>, sets a placeholder filename so
-/// free-space checks pass during <c>SaveGameInline</c>, subscribes to
-/// <c>OnWorldgenStartup</c>, and invokes <c>LoadSaveGame</c> on the wrapped
-/// system.</para>
+/// free-space checks pass during <c>SaveGameInline</c>, skips
+/// <c>OnWorldgenStartup</c> when <c>ServerSystemSupplyChunks</c> is excluded
+/// (Tier 1), and pre-creates an empty <c>superflat</c> worldgen handler so
+/// <c>TriggerInitWorldGen()</c> does not log a missing-worldgen error in Tier 2
+/// (<see cref="ServerOptions.WithWorld()"/>).</para>
 /// </summary>
 public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
   public FakeServerSystemLoadAndSaveGame(ServerSystem real) : base(real) {
@@ -48,7 +52,10 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
       MutableDatabaseFilename = "fakesave"
     };
 
-    Server.ModEventManager.OnWorldgenStartup += OnWorldgenStartup;
+    if (Server.Systems.Any(s => s.GetType().Name ==
+                                "ServerSystemSupplyChunks")) {
+      Server.ModEventManager.OnWorldgenStartup += OnWorldgenStartup;
+    }
     LoadSaveGame();
   }
 
@@ -59,6 +66,14 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
   }
 
   private void OnWorldgenStartup() {
+    if (((ICoreServerAPI)Server.Api).WorldManager.SaveGame.WorldType ==
+        "superflat") {
+      // Tier 2 (WithWorld) excludes terrain worldgen, so pre-creating an empty
+      // "superflat" handler suppresses TriggerInitWorldGen()'s missing-worldgen
+      // error while ServerSystemSupplyChunks initializes worldgenHandler and
+      // mapMiddleSpawnPos.
+      Server.ModEventManager.GetOrCreateWorldGenHandler("superflat");
+    }
     MethodInfo methodInfo = Real.GetType().GetMethod(
         "OnWorldgenStartup", BindingFlags.Instance | BindingFlags.Public);
     methodInfo.Invoke(Real, []);

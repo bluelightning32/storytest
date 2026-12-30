@@ -28,10 +28,11 @@ namespace Delightful.StoryTest;
 /// <c>$(VINTAGE_STORY)</c> while constructing <see cref="ModLoader"/>,
 /// explicitly loads <c>VSEssentials</c> and <c>VSSurvivalMod</c> without
 /// double-loading copied DLLs, wraps vanilla origins in
-/// <see cref="FilterOrigin"/>, registers <c>CustomAppOrigins</c>, skips
-/// <c>Lang.Load</c> so translation keys echo as fallback, skips offline ModDB
-/// HTTP safety-list fetches during <see cref="OnBeginConfiguration"/>, and
-/// omits <c>BaseDirectory/..</c> when <c>modinfo.json</c> is absent.</para>
+/// <see cref="FilterOrigin"/>, filters <see cref="ModSystem"/>s according to
+/// <see cref="ServerOptions"/>, skips <c>Lang.Load</c> so translation keys echo
+/// as fallback, skips offline ModDB HTTP safety-list fetches during
+/// <see cref="OnBeginConfiguration"/>, and omits <c>BaseDirectory/..</c> when
+/// <c>modinfo.json</c> is absent.</para>
 /// </summary>
 // Sealed to satisfy RCS1225 (private constructor).
 sealed class FakeServerSystemModHandler : ServerSystemModHandler {
@@ -128,8 +129,10 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
         "modLoader", BindingFlags.Instance | BindingFlags.NonPublic);
     modLoaderField.SetValue(_server.Api, Loader);
 
-    Type[] loadMods =
-        [typeof(Vintagestory.ServerMods.Core), typeof(SurvivalCoreSystem)];
+    Assembly[] builtinAssemblies = [
+      typeof(Vintagestory.ServerMods.Core).Assembly,
+      typeof(SurvivalCoreSystem).Assembly
+    ];
 
     MethodInfo loadModInfoFromModInfoAttribute =
         typeof(ModContainer)
@@ -137,12 +140,12 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
                        BindingFlags.Instance | BindingFlags.NonPublic);
     PropertyInfo infoProperty = typeof(Mod).GetProperty("Info");
     List<ModContainer> mods = [];
-    foreach (Type modType in loadMods) {
+    foreach (Assembly modAssembly in builtinAssemblies) {
       ModInfoAttribute info =
-          modType.Assembly.GetCustomAttribute<ModInfoAttribute>();
+          modAssembly.GetCustomAttribute<ModInfoAttribute>();
 
-      ModContainer modContainer = new(new FileInfo(modType.Assembly.Location),
-                                      _server.Api.Logger, true);
+      ModContainer modContainer =
+          new(new FileInfo(modAssembly.Location), _server.Api.Logger, true);
       object[] args =
           [info, new List<Vintagestory.API.Common.ModDependency>(), null];
       ModInfo modInfo =
@@ -167,19 +170,10 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
         "enabledSystems", BindingFlags.Instance | BindingFlags.NonPublic);
     List<ModSystem> enabledSystems =
         (List<ModSystem>)enabledSystemsField.GetValue(Loader);
-
-    // Skip because it tries to register a game tick listener.
-    enabledSystems.Remove(
-        Loader.GetModSystem<ModSystemItemRendererOptimizer>());
-    // Skip because it tries to register a game tick listener.
-    enabledSystems.Remove(Loader.GetModSystem<Vintagestory.GameContent.Mechanics
-                                                  .MechanicalPowerMod>());
-    // Skip because it tries to use the world block accessor.
-    enabledSystems.Remove(Loader.GetModSystem<ClothManager>());
+    enabledSystems.RemoveAll(
+        (ModSystem system) => !_options.IsModSystemAllowed(system.GetType()));
 
     Loader.RunModPhase(ModRunPhase.Pre);
-
-    Loader.RunModPhase(ModRunPhase.Start);
 
     for (int i = 0; i < _server.AssetManager.CustomModOrigins.Count; ++i) {
       _server.AssetManager.CustomModOrigins[i] =
@@ -190,6 +184,8 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
       _server.AssetManager.CustomAppOrigins.Add(new FolderOrigin(path));
     }
     _server.AssetManager.AddExternalAssets(_server.Api.Logger, Loader);
+
+    Loader.RunModPhase(ModRunPhase.Start);
 
     Loader.RunModPhase(ModRunPhase.AssetsLoaded);
     OnLoadAssetsDone?.Invoke();

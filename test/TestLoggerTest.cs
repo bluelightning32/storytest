@@ -211,7 +211,8 @@ public class TestLoggerTest {
 
   [TestMethod]
   public void TestServerExposesCapturedStartupLogsByDefault() {
-    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    ServerOptions options = ServerOptions.AssetsOnly();
+    options.AllowedBlockFiles = ["rock.json"];
     using TestServer server = new(options);
     Assert.IsNotNull(server.Logger);
     Assert.IsNotEmpty(server.Logger.Entries);
