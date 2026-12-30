@@ -1,6 +1,6 @@
 # StoryTest Internal Architecture & Fake Subsystems
 
-This document is for StoryTest maintainers fixing bugs or adding new Vintage Story subsystem support.
+This document is for StoryTest maintainers fixing bugs or adding new Vintage Story subsystem support. For mod-developer usage instructions, see [user-guide.md](user-guide.md).
 
 ---
 

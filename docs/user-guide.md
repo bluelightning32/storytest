@@ -1,0 +1,457 @@
+# Using StoryTest in Mod Unit Tests
+
+This guide explains how to add StoryTest to a Vintage Story mod project and write fast, reliable unit tests. For an overview and a comparison against Atlas and VinTest, see [readme.md](../readme.md). For maintainer internals and fake-subsystem details, see [architecture.md](architecture.md).
+
+---
+
+## 1. Purpose & Overview
+
+Testing Vintage Story mod code against hand-written mocks breaks easily whenever the game changes asset formats, variant expansion, or chunk storage. Starting a full Vintage Story server for every unit test is just as impractical. Booting every base-game block, item, recipe, and worldgen asset takes six to twelve seconds and touches real save files on disk.
+
+StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the vanilla assets each test needs. Base-game assets are allowlisted by filename and savegames stay in memory. After Just-In-Time (JIT) warmup, an isolated `TestServer` boots in ~0.35–0.55 s with narrow vanilla allowlists.
+
+---
+
+## 2. Getting Started
+
+Before running StoryTest tests, set the `VINTAGE_STORY` environment variable to your local Vintage Story installation directory (the folder containing `VintagestoryAPI.dll` and `assets/`). StoryTest uses `VINTAGE_STORY` to load Vintage Story's libraries and base-game assets.
+
+### Adding StoryTest to a Mod Repository
+
+StoryTest supports both common Vintage Story mod layouts. It works with [anegostudios/vsmodtemplate](https://github.com/anegostudios/vsmodtemplate), which uses Cake to package releases and copies `modinfo.json` and `assets/**` on build. It also works with bare MSBuild `.csproj` layouts such as Gourmand (`src/`, `resources/modinfo.json`, `resources/assets/`, and `test/`).
+
+To wire a test project into your mod repository, follow four steps:
+
+1. **Add StoryTest to your repository**: StoryTest is not currently available on NuGet, so include its source directly in your repository—for example, as a git submodule:
+
+   ```bash
+   git submodule add https://github.com/bluelightning32/storytest.git storytest
+   ```
+
+   You can also clone or copy the StoryTest repository into a sibling folder if you do not use git submodules.
+
+2. **Create a test `.csproj` referencing your mod and StoryTest**: Add `<ProjectReference>` entries pointing to your mod's `.csproj` and `storytest/src/storytest.csproj`, plus `<UseVSTest>true</UseVSTest>` if you use `MSTest.Sdk` on .NET 10.
+
+   For `vsmodtemplate` (`MyMod.Tests/MyMod.Tests.csproj`):
+
+   ```xml
+   <ItemGroup>
+     <ProjectReference Include="../MyMod/MyMod.csproj" />
+     <ProjectReference Include="../storytest/src/storytest.csproj" />
+   </ItemGroup>
+   ```
+
+   For a bare `.csproj` layout (`test/MyMod.Tests.csproj`) where `modinfo.json` lives in `resources/`, also copy `modinfo.json` into the test output folder after build:
+
+   ```xml
+   <ItemGroup>
+     <ProjectReference Include="../src/MyMod.csproj" />
+     <ProjectReference Include="../storytest/src/storytest.csproj" />
+   </ItemGroup>
+
+   <Target Name="CopyModInfo" AfterTargets="Build"
+           Inputs="../resources/modinfo.json"
+           Outputs="$(OutputPath)modinfo.json">
+     <Copy SourceFiles="../resources/modinfo.json"
+           DestinationFiles="$(OutputPath)modinfo.json"
+           SkipUnchangedFiles="true" />
+   </Target>
+   ```
+
+3. **Add the test project to your solution file**: From your solution directory, run the .NET CLI command (which works for both `.slnx` and classic `.sln` files):
+
+   ```bash
+   dotnet sln add MyMod.Tests/MyMod.Tests.csproj
+   ```
+
+   If you prefer not to use the CLI:
+
+   - For a `.slnx` file, add a `<Project>` entry directly in a text editor:
+
+     ```xml
+     <Solution>
+       <Project Path="MyMod/MyMod.csproj" />
+       <Project Path="MyMod.Tests/MyMod.Tests.csproj" />
+     </Solution>
+     ```
+
+   - For a classic `.sln` file in Visual Studio, right-click the solution in Solution Explorer and choose **Add > Existing Project** (see Microsoft's [Solution Explorer Add menu guide](https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer#the-add-menu)).
+
+4. **Run `dotnet test`**: Run `dotnet test` from your solution directory to build and execute your tests.
+
+### How the Test Project Works
+
+Four pieces make either project layout work automatically:
+
+- **Mod code discovery (`modinfo.json`)**: Vintage Story's mod loader recognizes a folder as a code mod only when `modinfo.json` sits beside its compiled DLL. Because `vsmodtemplate` marks `modinfo.json` as `<Content CopyToOutputDirectory="PreserveNewest" />`, MSBuild copies it into the test output folder automatically. In a bare `.csproj` layout, the test project copies `resources/modinfo.json` using the `CopyModInfo` target.
+- **Automatic discovery of your mod's own assets**: StoryTest searches upward from the test assembly for your mod's `assets/` directory (supporting both `vsmodtemplate` and `resources/assets/` layouts, as verified in [FindsAssetsInGourmandLayout](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout)). Every block, item, recipe, shape, and texture belonging to your mod loads automatically without allowlisting.
+- **Selective loading of base-game assets**: Base Vintage Story assets from `VINTAGE_STORY` stay excluded by default so startup remains fast. Tests opt in only to the vanilla JSON files they need.
+- **Runtime Vintage Story resolution**: StoryTest registers an assembly and native-library resolver pointing at `VINTAGE_STORY`. Regular `dotnet test` runs therefore need no extra copy settings, even when your mod marks Vintage Story DLLs `<Private>false</Private>`.
+
+### A First Unit Test
+
+The test class below verifies that your `ModSystem` and custom item load, and then places a vanilla granite block in an in-memory chunk:
+
+```csharp
+using Delightful.StoryTest;
+
+using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
+
+namespace MyMod.Tests;
+
+// [TestClass] and [TestMethod] are MSTest attributes that mark test classes
+// and methods for the test runner. StoryTest works with any .NET test
+// framework, so you can replace these with xUnit ([Fact]) or NUnit
+// ([TestFixture] / [Test]) equivalents.
+[TestClass]
+public class MyModTests {
+  [TestMethod]
+  public void LoadsModSystemAndCustomItem() {
+    using TestServer server = new();
+
+    // Retrieve the mod's ModSystem through the standard ICoreServerAPI.
+    MyModSystem modSystem =
+        server.Api.ModLoader.GetModSystem<MyModSystem>();
+    Assert.IsNotNull(modSystem);
+
+    // Mod assets load automatically without being listed in ServerOptions.
+    Item coin = server.World.GetItem(new AssetLocation("mymod:luckycoin"));
+    Assert.IsNotNull(coin);
+    Assert.AreEqual(64, coin.MaxStackSize);
+  }
+
+  [TestMethod]
+  public void PlacesVanillaBlockInInMemoryWorld() {
+    // Allowlist only the vanilla JSON file needed by this test.
+    ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+    using TestServer server = new(options);
+
+    // StoryTest helper: pause Vintage Story's background chunk loader so chunk
+    // I/O runs deterministically on this test thread.
+    server.SetChunkDBThreadPaused(true);
+    // Vintage Story API: queue chunk column (0, 0) for loading because block
+    // (1, 1, 1) sits inside it (chunks are 32x32 blocks horizontally, and
+    // blocks cannot be placed in unloaded chunks).
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    // StoryTest helper: run the queued chunk load immediately on this thread.
+    server.LoadChunksInline();
+
+    Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    BlockPos pos = new(1, 1, 1);
+    server.World.BlockAccessor.SetBlock(granite.Id, pos);
+    Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
+  }
+}
+```
+
+---
+
+## 3. Sharing vs. Isolating `TestServer` Instances
+
+Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest completes background startup work and disposes the underlying server cleanly.
+
+- **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`.
+- **Shared `TestServer` (amortized startup)**: Creating one `TestServer` in MSTest's `[AssemblyInitialize]` (or `[ClassInitialize]`) and calling `Dispose()` in `[AssemblyCleanup]` (or `[ClassCleanup]`) pays startup once across the entire suite. That works well for read-only tests and even for tests that modify world chunks (as Haven does), provided each test uses separate coordinates or resets modified chunks.
+
+**Per-test isolated server (disposed by `using`):**
+
+```csharp
+[TestMethod]
+public void IsolatedWorldTest() {
+  // Each test can choose its own vanilla asset allowlists.
+  ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+
+  // 'using' calls Dispose() automatically when the test exits.
+  using TestServer server = new(options);
+  server.SetChunkDBThreadPaused(true);
+  server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+  server.LoadChunksInline();
+
+  Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+  Assert.IsNotNull(granite);
+}
+```
+
+**Shared assembly-wide server (disposed in `[AssemblyCleanup]`):**
+
+```csharp
+[TestClass]
+public class SharedServerFixture {
+  public static TestServer Server { get; private set; }
+
+  [AssemblyInitialize]
+  public static void Init(TestContext _) {
+    // Boot once for the entire test assembly with all needed vanilla files.
+    ServerOptions options = new() {
+      AllowedBlockFiles = ["rock.json", "bowl-meal.json"],
+      AllowedItemFiles = ["fruit.json"]
+    };
+    Server = new TestServer(options);
+  }
+
+  [AssemblyCleanup]
+  public static void Cleanup() {
+    // Always dispose the shared server when the assembly finishes.
+    Server?.Dispose();
+  }
+}
+```
+
+---
+
+## 4. Configuring `ServerOptions`
+
+Calling `new TestServer()` with no arguments uses `new ServerOptions()`, which enables an in-memory world with base-game survival assets excluded by default.
+
+### Allowlisting Base-Game Assets
+
+With the default `DisallowByDefault = true`, every asset from your mod loads automatically, while base-game survival assets load only when their base filename appears on [ServerOptions](../src/ServerOptions.cs). Two base-game categories—`AssetCategory.worldproperties` and `AssetCategory.config`—always load automatically because block variants and vanilla systems depend on them.
+
+To find which filenames to allowlist, locate the asset's JSON file inside `$(VINTAGE_STORY)/assets/survival/` and match its top-level folder to the corresponding `ServerOptions` property:
+
+- `assets/survival/blocktypes/.../<file>.json` → `options.AllowedBlockFiles`
+- `assets/survival/itemtypes/.../<file>.json` → `options.AllowedItemFiles`
+- `assets/survival/recipes/.../<file>.json` → `options.OtherAllowedAssetFiles[AssetCategory.recipes]`
+- `assets/survival/entities/.../<file>.json` → `options.OtherAllowedAssetFiles[AssetCategory.entities]`
+- `assets/survival/shapes/.../<file>.json` → `options.OtherAllowedAssetFiles[AssetCategory.shapes]`
+
+Pass only the base filename, omitting subdirectories. For example, `game:fruit-blueberry` is defined in `assets/survival/itemtypes/food/fruit.json` (`"fruit.json"`), `game:rock-granite` is in `assets/survival/blocktypes/stone/rock.json` (`"rock.json"`), and the meaty stew recipe is in `assets/survival/recipes/cooking/meatystew.json` (`"meatystew.json"`). See [VSItemsFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered) and [VSBlocksFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSBlocksFiltered) for working examples:
+
+```csharp
+// Allowlist only the base-game files referenced by the test.
+ServerOptions options = new() {
+  AllowedItemFiles = ["fruit.json", "egg.json"],
+  AllowedBlockFiles = ["rock.json", "bowl-meal.json"]
+};
+options.OtherAllowedAssetFiles[AssetCategory.recipes] = ["meatystew.json"];
+
+using TestServer server = new(options);
+```
+
+Keep allowlists narrow when startup speed matters, or set `options.DisallowByDefault = false` when a test needs broad vanilla content. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items at startup (for example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded).
+
+### Logging to MSTest Output
+
+`ServerOptions.Logger` defaults to a silent logger so routine Vintage Story startup messages do not clutter test output. Call `options.LogToTestContext()` to route Vintage Story logs into MSTest's `TestContext` when debugging a failing test:
+
+```csharp
+ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+// Forward Vintage Story startup and runtime logs to MSTest output.
+options.LogToTestContext();
+
+using TestServer server = new(options);
+```
+
+---
+
+## 5. Working With Worlds, Chunks, Saves, and Players
+
+[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`) and `World` (`IWorldAccessor`), plus deterministic helpers for chunk loading, saving, and fake players.
+
+### Deterministic Chunk Loading and Saving
+
+Normally, Vintage Story loads and saves chunks asynchronously on a background thread. Inside a unit test, waiting on background work causes timing races or flaky sleeps. StoryTest lets tests pause that background chunk worker and run pending chunk loads and saves immediately on the test thread (see [GetSetBlockAt](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [ReloadChunk](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk)):
+
+```csharp
+ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+using TestServer server = new(options);
+
+// StoryTest helper: pause background chunk loading/saving so chunk work only
+// runs when this test triggers it.
+server.SetChunkDBThreadPaused(true);
+
+// Standard Vintage Story API: queue chunk column (0, 0) for loading (block
+// (1, 1, 1) sits inside chunk column (0, 0)).
+ICoreServerAPI sapi = server.Api;
+sapi.WorldManager.LoadChunkColumnPriority(0, 0);
+// StoryTest helper: process the queued chunk load immediately on this thread.
+server.LoadChunksInline();
+
+// Standard Vintage Story API: look up granite and place it at (1, 1, 1).
+Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+BlockPos pos = new(1, 1, 1);
+server.World.BlockAccessor.SetBlock(granite.Id, pos);
+
+// StoryTest helper: flush modified chunks into in-memory save storage.
+server.SaveGameInline();
+// Standard Vintage Story API: unload chunk column (0, 0), then queue a reload.
+sapi.WorldManager.UnloadChunkColumn(0, 0);
+sapi.WorldManager.LoadChunkColumnPriority(0, 0);
+// StoryTest helper: process the queued reload synchronously on this thread.
+server.LoadChunksInline();
+
+Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
+```
+
+- **`SetChunkDBThreadPaused(bool pause)`**: Pauses or resumes Vintage Story's background chunk loader and saver. When `pause` is `true`, it waits until background chunk work is fully paused and returns whether it was already paused.
+- **`LoadChunksInline()`**: Processes queued chunk load requests synchronously on the test thread and runs their `OnLoaded` callbacks before returning, temporarily pausing background chunk loading if it was running.
+- **`SaveGameInline()`**: Runs a world save immediately on the test thread and writes modified chunks into StoryTest's in-memory save storage. Call `SaveGameInline()` before `UnloadChunkColumn` to test save/unload/reload persistence.
+- **`RunMainTasksUntil(int timeoutMillis, Func<bool> cond)`**: Repeatedly runs queued main-thread callbacks until `cond()` returns `true` or `timeoutMillis` elapses. Use this when waiting for asynchronous work such as block lighting updates.
+
+### Creating Fake Players
+
+- **`GetOrAddPlayer(string name, string uid)`**: Registers a player record returning `IServerPlayer` (and returns the same instance on repeat calls with the same `uid`, as verified in [CanAddPlayers](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=CanAddPlayers)). Use this for permission checks or player-data lookups.
+
+---
+
+## 6. Generating Code Coverage Reports
+
+Regular `dotnet test` runs do not need any extra coverage configuration. To collect code coverage with Coverlet, add the `coverlet.collector` NuGet package to your test project and run:
+
+```bash
+dotnet test --collect:"XPlat Code Coverage"
+```
+
+When the run finishes, `dotnet test` prints the path to the generated `coverage.cobertura.xml` file under `Attachments:`.
+
+### Reading the Coverage Report
+
+`coverage.cobertura.xml` breaks coverage down by assembly (`<package>`), class (`<class>`), method (`<method>`), and source line (`<line>`):
+
+```xml
+<package name="MyMod" line-rate="1" branch-rate="1" complexity="3">
+  <classes>
+    <class name="MyMod.MyModSystem"
+           filename=".../MyMod/MyModSystem.cs"
+           line-rate="1" branch-rate="1" complexity="3">
+      <methods>
+        <method name="PlaceGranite" line-rate="1" branch-rate="1">
+          <lines>
+            <line number="18" hits="1" branch="False" />
+            <line number="19" hits="1" branch="False" />
+            <line number="20" hits="1" branch="False" />
+          </lines>
+        </method>
+      </methods>
+    </class>
+  </classes>
+</package>
+```
+
+- **`line-rate` and `branch-rate`**: Fractions between 0 and 1 (so 1 means 100% covered and 0.75 means 75% covered).
+- **`hits`**: How many times each line ran during the test suite (`hits="0"` marks an uncovered line).
+- **HTML reports**: To browse highlighted source files instead of raw XML, install the .NET ReportGenerator tool (`dotnet tool install -g dotnet-reportgenerator-globaltool`) and run `reportgenerator -reports:"**/coverage.cobertura.xml" -targetdir:coveragereport`.
+
+### Excluding Vintage Story Assemblies (`coverage.runsettings`)
+
+Coverlet skips the test assembly itself by default, but it still reports coverage for every other instrumented DLL in the test output folder—including StoryTest and any copied Vintage Story DLLs. Add a `coverage.runsettings` file and pass `--settings coverage.runsettings` to keep the report focused on your mod:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Exclude>[Vintagestory*]*,[VS*]*,[storytest]*</Exclude>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>
+```
+
+### Mods Referencing Additional Vintage Story Libraries With `Private="false"`
+
+Many Vintage Story mods—including `vsmodtemplate`—set `<Private>false</Private>` on Vintage Story DLL references so game libraries are not bundled into mod release zips. If your mod also references extra Vintage Story `Lib/` or `Mods/` DLLs (such as `0Harmony` or `cairo-sharp`) with `<Private>false</Private>`, tests still pass. However, **Coverlet silently skips your mod assembly, leaving it completely missing from `coverage.cobertura.xml` (or showing 0% coverage)**.
+
+This happens because Coverlet inspects and instruments DLLs *before* StoryTest's runtime assembly resolver runs, so it can only resolve references copied beside the test DLL. You can confirm this is the cause in two ways:
+
+1. Your mod's `<package name="YourMod">` entry is missing from `coverage.cobertura.xml` (or shows 0% coverage despite tests passing).
+2. Running `dotnet test --collect:"XPlat Code Coverage" --diag:diag.log` writes lines like the following into `diag.datacollector.*.log`:
+
+   ```text
+   [coverlet]Preflight for module '.../YourMod.dll' reported UnresolvableDependencies.
+   Failed to resolve assembly reference '0Harmony, ...': AssemblyResolutionException for '0Harmony, ...'.
+   ```
+
+To fix that, add `AssemblySearchPaths` and `CreateSymbolicLinksForCopyLocalIfPossible` to your test `.csproj`, and omit `<Private>false</Private>` on Vintage Story references in the test project:
+
+```xml
+<PropertyGroup>
+  <!-- Use symlinks where supported so copied game DLLs do not waste disk space. -->
+  <CreateSymbolicLinksForCopyLocalIfPossible>true</CreateSymbolicLinksForCopyLocalIfPossible>
+  <!-- Let MSBuild locate transitive Vintage Story DLLs (such as 0Harmony or
+  cairo-sharp) and place them beside the test DLL for Coverlet instrumentation. -->
+  <AssemblySearchPaths>
+    $(AssemblySearchPaths);$(VINTAGE_STORY);$(VINTAGE_STORY)/Lib;$(VINTAGE_STORY)/Mods
+  </AssemblySearchPaths>
+</PropertyGroup>
+```
+
+---
+
+## 7. Troubleshooting Setup Failures
+
+### Mod Blocks, Items, or Recipes Are `null` (Configuring `ASSET_ORIGINS`)
+
+- **Symptom**: `server.Api.ModLoader.GetModSystem<MyModSystem>()` succeeds, so your mod's C# code loaded, but `server.World.GetBlock(...)` or `GetItem(...)` returns `null` for your mod's own assets. *(If a base-game `game:...` block or item is `null`, see the base-game allowlist item below.)*
+- **Cause**: Either a typo or schema error in your JSON asset prevented it from loading, or StoryTest missed your **mod's own `assets/` directory**. *(Base Vintage Story assets load separately from `VINTAGE_STORY`.)*
+
+Before changing asset paths, confirm whether StoryTest found your mod's `assets/` folder or whether a JSON typo caused the `null`:
+
+1. Call `options.LogToTestContext()` and find the `External Origins in load order:` notification. Every discovered mod asset root appears there prefixed with `arg@` (and is also returned by `new ServerOptions().ResolvePaths()`).
+2. If your mod's parent folder containing `assets/` **is** listed as `arg@...`, StoryTest already found your folder. Check the logged errors and warnings for JSON parse/schema issues or typos in the asset code.
+3. If your mod's folder is **missing** from `arg@...` (and from `ResolvePaths()`), your repository layout placed `assets/` outside the paths StoryTest searches.
+
+For every loaded assembly, StoryTest checks these candidate parent directories for an `assets/` folder:
+
+1. The assembly's own output directory (for example, `MyMod/bin/Debug/Mods/mod/` or `test/bin/Debug/net10.0/`).
+2. The parent of `net*` (such as `test/bin/Debug/`) or the grandparent of `Mods/mod/` (such as `MyMod/bin/Debug/`).
+3. If that folder is `Debug` or `Release`, its parent (`bin/`).
+4. If that folder is `bin`, the project directory (`MyMod/` or `test/`) and `<project>/resources/`.
+5. One level above the project directory (the repository root) and `<repo-root>/resources/`.
+
+If your project uses a reasonable layout that StoryTest missed, please file a StoryTest issue so it can be added to auto-discovery. In the meantime, point StoryTest directly at the folder containing `assets/`—either via the `ASSET_ORIGINS` environment variable (paths separated by `:` on Linux/macOS or `;` on Windows) or via `ServerOptions.AssetOrigins`.
+
+Note that relative paths passed to `Path.GetFullPath(...)` resolve against `Environment.CurrentDirectory`, which under `dotnet test` is the compiled test output directory (for example, `test/bin/Debug/net10.0/`), not your repository root:
+
+```csharp
+// Resolve relative to AppContext.BaseDirectory (e.g., test/bin/Debug/net10.0/)
+// so four ".." steps climb back to the repository root's resources/ folder.
+string resourcesDir =
+    Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../resources"));
+ServerOptions options = new() { AssetOrigins = [resourcesDir] };
+using TestServer server = new(options);
+```
+
+### `GetModSystem<MyModSystem>()` Returns `null`
+
+- **Symptom**: `TestServer` boots cleanly, but `server.Api.ModLoader.GetModSystem<MyModSystem>()` returns `null`.
+- **Cause**: `modinfo.json` was missing from the test project's compiled output directory, so Vintage Story's mod loader did not treat that directory as a mod folder.
+- **How to confirm via logs**: Call `options.LogToTestContext()` and check the `Mods, sorted by dependency:` line. When `modinfo.json` is missing, your mod's `modid` will not appear in that list.
+
+Check your test project's build output directory on disk (for example, `MyMod.Tests/bin/Debug/net10.0/` or `test/bin/Debug/net10.0/`) and verify that **both** `modinfo.json` and your compiled mod DLL (`MyMod.dll`) are present side by side. If `modinfo.json` is missing, ensure your mod project marks `<Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />` (as in `vsmodtemplate`) or add the `CopyModInfo` `<Target>` shown in Section 2.
+
+### Missing or Invalid `VINTAGE_STORY` Environment Variable
+
+- **Symptom (build time)**: `dotnet build` warns `MSB3245: Could not resolve this reference. Could not locate the assembly "VintagestoryAPI"` and fails with `CS0246: The type or namespace name 'Vintagestory' could not be found`.
+- **Symptom (runtime)**: Tests fail during startup with `FileNotFoundException` or `ArgumentNullException` when locating Vintage Story assemblies or base assets.
+- **Cause**: The `VINTAGE_STORY` environment variable is unset or does not point to a Vintage Story installation directory.
+- **Fix**: Set `VINTAGE_STORY` to the directory containing `VintagestoryAPI.dll` and `assets/`, then restart your terminal or IDE so the updated environment variable takes effect.
+
+### Base-Game Block or Item Is `null`, or a Vanilla Block Fails at Startup
+
+- **Symptom**: `server.World.GetBlock(new AssetLocation("game:..."))` or `GetItem(...)` returns `null`, or a vanilla block logs a missing-item error during startup.
+- **Cause**: Base-game survival assets are excluded unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items (such as `BlockCheeseCurdsBundle` expecting its cheese item).
+
+For example, `game:rock-granite` is defined in `$(VINTAGE_STORY)/assets/survival/blocktypes/stone/rock.json`, and its drop `game:stone-granite` is defined in `$(VINTAGE_STORY)/assets/survival/itemtypes/resource/stone.json`:
+
+```csharp
+ServerOptions options = new() {
+  AllowedBlockFiles = ["rock.json"],
+  AllowedItemFiles = ["stone.json"]
+};
+using TestServer server = new(options);
+```
+
+If a test depends on many base-game files, set `options.DisallowByDefault = false` to load every vanilla asset together.
+
+### `dotnet test` Fails With a Microsoft.Testing.Platform Error on .NET 10
+
+- **Symptom**: Running `dotnet test` on a project using `MSTest.Sdk` fails with `Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK and later`.
+- **Fix**: Add `<UseVSTest>true</UseVSTest>` inside `<PropertyGroup>` in your test `.csproj`.
+
+`MSTest.Sdk` 4.x defaults to Microsoft's newer Microsoft.Testing.Platform (MTP) runner, whereas .NET 10's `dotnet test` defaults to the classic VSTest runner unless you opt into MTP in a `global.json` file. Setting `<UseVSTest>true</UseVSTest>` tells `MSTest.Sdk` to run through VSTest instead, so `dotnet test`, Coverlet, and IDE test explorers all work out of the box without a `global.json`.

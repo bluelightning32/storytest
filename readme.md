@@ -5,6 +5,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 ## Documentation by Audience
 
 - **Deciding whether to use StoryTest**: Stay on this page for capabilities, trade-offs, measured benchmarks, and comparisons against Atlas and VinTest.
+- **Writing tests with StoryTest**: Read the [User Guide](docs/user-guide.md) for project setup, asset allowlists, chunk helpers, and code coverage.
 - **Maintaining or extending StoryTest**: Read [Internal Architecture & Fake Subsystems](docs/architecture.md).
 
 ---
@@ -122,4 +123,4 @@ Inspecting both frameworks alongside real mod test suites highlights capabilitie
 
 ## Next Steps
 
-The `test/` directory in this repository contains self-tests demonstrating `TestServer`, `ServerOptions`, and inline chunk loading. For complete external mod setups, inspect the source repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390) and [Haven](https://mods.vintagestory.at/haven) ModDB pages.
+See the [User Guide](docs/user-guide.md) to add StoryTest to a mod test project, configure `ServerOptions`, and run a first unit test. The `test/` directory in this repository contains self-tests demonstrating `TestServer`, `ServerOptions`, and inline chunk loading. For complete external mod setups, inspect the source repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390), [Haven](https://mods.vintagestory.at/haven), and [Lambda](https://mods.vintagestory.at/lambda) ModDB pages.
