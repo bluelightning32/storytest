@@ -198,6 +198,32 @@ public class SharedServerFixture {
 }
 ```
 
+### Running Multiple `TestServer` Instances
+
+Vintage Story stores several process-wide static fields inside its server engine (`GamePaths.DataPath`, `Lang`, `TyronThreadPool`, its internal server logger, and its block/item/entity class registry). Because those statics are shared across the entire .NET process, only certain multi-server patterns are safe.
+
+**Safe patterns:**
+
+- **Separate operating-system processes**: Running multiple test `.csproj` projects in parallel under one `.slnx` solution with `dotnet test`, or launching separate `dotnet test` processes concurrently. Each process gets its own copies of Vintage Story's statics and its own isolated temporary folder under `storytest-data/`.
+- **Sequential servers in the same process**: Creating and disposing one `TestServer` after another across tests (including per-test `using TestServer server = new();`), as long as each server is disposed before the next test starts.
+- **Overlapping servers created sequentially on one thread using a create → use → dispose lifecycle**:
+  1. **Create all servers** one after another on the same thread (with the same set of mods, class-registering `ModSystem`s, and language settings—differing vanilla asset allowlists such as in [VSItemsFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered) and [VSBlocksFiltered](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSBlocksFiltered) are fine).
+  2. **Use the servers**: Each `TestServer` keeps its own world map, loaded chunks, block/item registries, and in-memory save database, so inspecting assets or placing and modifying blocks in one server stays isolated from the others. Keep in mind that while multiple servers are alive, logs still route to whichever server was created last and all live servers share one temporary `GamePaths.DataPath` folder.
+  3. **Dispose all servers together** once you are finished using them.
+
+**Unsafe patterns (avoid these):**
+
+- **In-process parallel test execution (`[assembly: Parallelize]` in MSTest, or parallel test classes/collections in xUnit and NUnit)**: Do not construct, run, or dispose `TestServer` instances concurrently on multiple threads inside the same test process. Concurrent threads collide on Vintage Story's process-global state:
+  - **Shared server logger**: Vintage Story routes logs through one process-wide logger, so concurrent servers overwrite each other's logger, mix log entries across `server.Logger` assertions, and briefly null the logger during `Dispose()`.
+  - **Shared class registry**: Constructing a `TestServer` replaces Vintage Story's global block/item/entity class registry, and disposing any `TestServer` clears it—which can crash another active server that creates or serializes blocks, items, block entities, or entities.
+  - **Shared background thread pool (`TyronThreadPool`)**: Disposing one server clears `TyronThreadPool.Inst`'s shared running-task tracking while another server's background tasks may still be running.
+  - **Shared language table (`Lang`)**: Startup mutates Vintage Story's non-thread-safe `Lang.AvailableLanguages` dictionary, and mixing different locale settings across concurrent tests overwrites global translations.
+  - **Shared base directory (`AppDomain.CurrentDomain.BaseDirectory`)**: Server startup temporarily redirects the process base directory to `VINTAGE_STORY` while discovering mods, racing with other threads launching servers or reading `AppDomain.CurrentDomain.BaseDirectory`.
+- **Overlapping servers with different mods, class-registering `ModSystem`s, or language settings**: Each new `TestServer` replaces Vintage Story's global class registry and `Lang` table with what that server loaded. If a second server omits a mod or `ModSystem` that registers block, item, block-entity, or entity classes (or changes language loading), it overwrites and shrinks or alters those globals for the first server.
+- **Continuing active work on a surviving server after disposing an overlapping server on the same thread**: Even on a single thread, disposing the first server still clears Vintage Story's global class registry and resets `TyronThreadPool.Inst` (even though StoryTest keeps the shared `GamePaths.DataPath` folder alive and restores the logger for the surviving server). Always follow the create → use → dispose order above rather than doing world or registry work after disposing another server.
+
+To speed up a large test suite safely, either share one `TestServer` across compatible tests using `[ClassInitialize]` / `[AssemblyInitialize]` (above) or split tests into 2–4 separate test `.csproj` projects in your solution so `dotnet test` runs each assembly in its own OS process in parallel.
+
 ---
 
 ## 4. Configuring `ServerOptions`
