@@ -1,17 +1,116 @@
-# Unit test library for Vintage Story
+# `storytest` — Fast In-Process Unit Testing for Vintage Story Mods
 
-This library is used to initialize Vintage Story inside unit tests. To improve
-the unit test run time, only parts of Vintage Story are initialized. The limit
-server supports:
+`storytest` runs Vintage Story mod tests inside standard `.NET` unit-test runners without launching a separate game process or writing save files to disk. Rather than booting the entire game engine, it starts a minimal in-process Vintage Story server with only the vanilla assets each test asks for. That keeps isolated server startup under half a second instead of ten or more seconds.
 
-* Loading item and block json files. To speed up server boot time, only the
-  json files in the caller specified allowlist are loaded.
+## What `storytest` Offers
 
-For creating new unit tests, link against the library the src directory. The
-test directory contains tests for the unit test library itself.
+- **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default it starts a focused subset of 5 of 33 server subsystems (3 replaced by test-friendly fakes) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
+- **Allowlisted vanilla assets — speed vs. explicit setup**: Every asset belonging to the mod under test loads automatically, while vanilla survival assets are excluded unless listed by filename. Skipping ~14,000 unneeded vanilla blocks and ~4,400 items speeds up startup by roughly 10×. Because vanilla assets are excluded by default, each test must list any vanilla blocks, items, or recipes it uses. Vanilla assets also depend on companion assets in other categories, such as a block looking up an item it drops or produces at startup. Loading broad sets of vanilla blocks without their companion items can therefore cause unrelated vanilla blocks to fail during startup.
+- **In-memory worlds with deterministic chunk loading**: World saves stay strictly in memory rather than modifying real Vintage Story save files on disk, so each test starts clean. Tests can pause background chunk loading and trigger chunk loads or saves synchronously on demand, avoiding flaky `Thread.Sleep` waits.
+- **Works with any `.NET` test framework**: `storytest` is a plain `.NET` library that drops into MSTest, xUnit, or NUnit inside `dotnet test` and IDE test explorers. It also ships a small optional log helper for MSTest. Unlike `Atlas` (which requires xUnit v2 or its standalone CLI) or `VinTest` (which uses a custom in-game runner outside `dotnet test`), mod authors keep whichever `.NET` test framework they already use.
+- **No game window, no login, no internet required**: `storytest` never opens a graphical window, checks a Vintage Story account login, or contacts ModDB. Tests therefore run quietly in the background during development and work offline. They also pass on automated continuous integration (CI) build servers (such as GitHub Actions) with no graphics card or stored credentials.
 
-You can look at the test directory for examples of how to use the framework.
-However, it does not show an example of building a mod and loading the mod in
-the test server. The [Gourmand](https://github.com/bluelightning32/vs-gourmand)
-mod is a better example of how to use the test framework. Look in its test
-directory.
+### Mods Using `storytest`
+
+- [Gourmand](https://mods.vintagestory.at/show/mod/14390) — tests food items, cooking recipes, collectible behaviors, and mod systems.
+- [Haven](https://mods.vintagestory.at/haven) — tests terrain surveys, schematic placement, chunk loading, and block access.
+
+---
+
+## What a Test Looks Like
+
+A typical `storytest` test creates a `TestServer` with only the vanilla assets it needs, loads a chunk synchronously, and exercises normal Vintage Story APIs. The example below verifies that placing a granite block into a freshly loaded chunk reads back as granite:
+
+```csharp
+[TestMethod]
+public void PlaceGraniteBlock() {
+  // Tell storytest which vanilla JSON files to load; all assets from the mod
+  // under test load automatically.
+  ServerOptions options = new() { AllowedBlockFiles = ["rock.json"] };
+
+  // Start a fresh, in-memory test server and tear it down at the end of the
+  // test via 'using'.
+  using TestServer server = new(options);
+
+  // Pause background chunk loading so the test controls exactly when chunks
+  // load—no Thread.Sleep needed.
+  server.SetChunkDBThreadPaused(true);
+
+  // Queue chunk column (0, 0) and process the load synchronously on this thread.
+  server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+  server.LoadChunksInline();
+
+  // Use standard Vintage Story world APIs to look up, place, and verify blocks.
+  Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+  BlockPos pos = new(1, 1, 1);
+  server.World.BlockAccessor.SetBlock(granite.Id, pos);
+  Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
+}
+```
+
+---
+
+## Comparing Vintage Story Testing Frameworks
+
+Two other active testing frameworks serve Vintage Story modders: [Atlas](https://mods.vintagestory.at/atlas) ([Pixnop/Atlas](https://github.com/Pixnop/Atlas)) and [VinTest](https://mods.vintagestory.at/vintest) ([Artalus/vintest](https://github.com/Artalus/vintest)). Evaluating them comes down to three separate axes:
+
+- **Boot speed**: How long tests wait for a server or game launch before running assertions, determining how fast the edit-test loop feels.
+- **Server completeness**: How much of Vintage Story's server engine (all vanilla blocks, items, recipes, world generation, entities, chat commands, and live ticks) runs unmodified without manual allowlists.
+- **Client coverage**: How tests inspect client-side behavior. Approaches range from decoding server-to-client messages, to headless block shape and texture loading without a GPU, to running the full graphical client.
+
+Each framework makes a distinct trade-off across those axes:
+
+- **`storytest` (selective in-process unit test library)**: Starts a minimal subset of real Vintage Story server subsystems inside any `.NET` test runner with allowlisted vanilla assets and in-memory saves. Planned work enables more real server subsystems and adds a headless `TestClient` for real `ShapeTesselator` and `TextureAtlas` tests without OpenGL.
+- **`Atlas` (full headless server integration harness)**: Boots a complete, unmodified headless Vintage Story server inside `dotnet test` (xUnit v2) or its parallel `atlas` CLI. Every test class loads all vanilla items, blocks, entities, recipes, and server systems into a temporary folder on disk.
+- **`VinTest` (out-of-process full client runner)**: Launches the actual graphical `Vintagestory` executable against an existing singleplayer save with a companion test mod (`GametestModsystemBase`). Tests run step chains interleaved with live game ticks, write `TestResults/results.json`, and exit the game.
+
+### Side-by-Side Comparison
+
+Two isolation concepts explain the timing rows below.
+- **Fresh server boot**: Starting a brand-new server from scratch so tests share zero world or mod state.
+- **Resetting a shared server**: Keeping one already-booted server alive across several tests and reverting world edits between them instead of rebooting.
+
+All timings below were measured on the same Linux workstation against Vintage Story `v1.22.7` (`--no-build` after initial compile) using an identical minimal test placing `game:rock-granite` and reading it back.
+
+| Dimension | `storytest` | `Atlas` (`0.13.1`–`0.17`) | `VinTest` (`0.1.0`) |
+| --- | --- | --- | --- |
+| **Execution model** | Selective in-process `ServerMain` | Full in-process headless `ServerMain` | Full out-of-process `Vintagestory` GUI client |
+| **Test framework** | Any `.NET` runner (MSTest, xUnit, NUnit) | xUnit v2 (`dotnet test`) or `atlas` CLI | Custom runner + `VinTest.Cake` + VS Code ext |
+| **Vanilla assets loaded** | Filename allowlist (default: none) | All vanilla (~14,089 blocks, 4,468 items) | All vanilla + client shapes, textures, shaders |
+| **1 minimal test (test body / wall)** | `1.63–1.92 s` VSTest / `2.61–2.91 s` wall | `51 ms` body / `12.90 s` wall (`12.25 s` VSTest) | `6–9 ms` body / `23.74 s` wall (`20.34 s` at `0 ms` delay; `26.53 s` new world) |
+| **Fresh server boot** | `~0.35–0.55 s` warm | `~11.5 s` (`FreshWorld` or new class) | `~20–24 s` full client + server relaunch |
+| **Resetting a shared server** | Rarely needed (`~0.35–0.55 s` fresh boot) | `RollbackWorld`: `~0.23–0.26 s` snapshot restore | Copies backup `.vcdbs.orig` before relaunch |
+| **Headless / offline CI** | Yes (no display, no login) | Yes (no display, no login) | No (needs display/OpenGL + cached VS login) |
+| **Client coverage** | Planned: headless `ShapeTesselator` + `TextureAtlas` | Decoded server-to-client observation tools (`ITestPlayer.Client`); no client process or client mod code | Full real client (OpenGL, GUI, audio, client mods) |
+| **Disk writes** | Savegame in memory *(config isolation planned)* | Temp scratch dir under `/tmp/atlas/` | Full `--dataPath` savegame & logs on disk |
+
+### Features Supported by `Atlas` and `VinTest` (Verified in Real Mods)
+
+Inspecting both frameworks alongside real mod test suites highlights capabilities that `Atlas` and `VinTest` provide today beyond `storytest`.
+
+**`Atlas` — verified in [Manifold](https://github.com/Pixnop/Manifold), [VS-Siding](https://github.com/Graphight/VS-Siding), and [ArcanumLib](https://github.com/DreadMob/ArcanumLib):**
+
+- **Full-engine simulation without allowlists**: Tests interact automatically with unmodified vanilla recipes, `RoomRegistry` airtightness and cellars (`VS-Siding`), fire, block collapse physics, multi-dimension worldgen (`Manifold`), and all 33 server systems.
+- **Deterministic tick loop and performance profiling**: `await World.Ticks(n)`, `World.Until(...)`, `World.EntitySimulationTicks`, and `World.MeasureTicks(count)` drive and profile real server ticks across all three mods.
+- **Full networked test players and server-to-client observation tools**: `World.JoinPlayer(...)` runs Vintage Story's real join sequence (`PlayerNowPlaying`, inventories, privileges, `WalkTo` with `Block.OnEntityCollide`, `LookAt`, `Mount`/`Dismount`). Rather than running a game client, `ITestPlayer.Client` intercepts and decodes server-to-client messages into typed assertions—block `Highlights`, `Particles`, mod-channel `Packets<T>`, `Chat`, `EntityArrivals`/`EntityDepartures`, and `ChunkSends` (`Manifold`'s `ClientMirrorScenarios`, `ArcanumLib`'s `TypedNetworkChannelAtlasTests`).
+- **World rollback, restarts, and fixtures**: `RollbackWorld = true` resets blocks, entities, players, and mini-dimensions in ~0.25 s (used 220 times in `VS-Siding`), while `RestartWorld = true` tests real server-restart persistence. `[AtlasWorld(SaveFile = ...)]` and `atlas fixture` load prebuilt `.vcdbs` saves (`ArcanumLib`), and `[AtlasDataFiles]` seeds mod configs.
+- **Boot diagnostics and CI tooling**: `StrictBootDiagnostics` fails tests on unexpected engine startup warnings (`VS-Siding`). The standalone `atlas` CLI adds multi-process parallelism (`atlas run --parallel`), cross-version binary restaging (`atlas stage`), and differential Visual Studio Test Results (TRX) regression diffs (`atlas diff`).
+
+**`VinTest` — verified in [vs-petmapmarkers](https://github.com/Artalus/vs-petmapmarkers) and [vs-glowing-projectiles](https://github.com/Artalus/vs-glowing-projectiles):**
+
+- **Real graphical client and integrated singleplayer**: Runs inside the actual Vintage Story game window with real OpenGL rendering, OpenAL audio, client GUI dialogs, client mod systems, and an interactive player.
+- **Interactive debugging and log-error gating**: `ManualMode` launches directly into the prepared world with custom debug commands (used in `vs-petmapmarkers` to seed animals and inspect behavior live). `VinTest.Cake` writes a process ID (PID) file for VS Code debugger attachment and fails runs on unexpected `[Error]` log lines, with regex suppressions for known engine noise.
+- **Live entity behavior and world-map integration**: `vs-petmapmarkers` tests pet taming, item-triggered variant swaps (`magicbone`), and `EntityBehaviorGrow` pup-to-adult transitions against a real save. It also verifies damage/revive flows, `WorldMapManager` waypoints, and chunk-unload entity reload deduplication.
+- **Headless limitation**: Because `VinTest` launches the full `Vintagestory` client, running inside a headless sandbox fails immediately (`GLFWException: X11: The DISPLAY environment variable is missing`). Launching against a fresh `--dataPath` stops at `ScreenManager.DoGameInitStage2`'s account login check (`Cached session key is invalid, require login`).
+
+### Which Framework Fits Which Goal?
+
+- **Choose `storytest`** for fast unit tests with sub-second isolated server boots, narrow vanilla asset dependencies, any `.NET` test framework, and deterministic inline chunk or save checks. It runs cleanly in offline CI sandboxes and targets headless client `ShapeTesselator` and `TextureAtlas` mesh testing once `TestClient` lands.
+- **Choose `Atlas`** for full-server integration and regression suites needing unmodified vanilla worldgen, live ticks, chat commands, real multi-player joins, or decoded server-to-client message assertions. It fits suites that also want cross-version CI parity checks and can absorb ~11–12 s per class boot (amortized across scenarios with `RollbackWorld`).
+- **Choose `VinTest`** for local end-to-end smoke tests needing the real Vintage Story GUI client, visual rendering, or interactive `ManualMode` debugging (~20–24 s per launch on an authenticated desktop install).
+
+---
+
+## Next Steps
+
+The `test/` directory in this repository contains self-tests demonstrating `TestServer`, `ServerOptions`, and inline chunk loading. For complete external mod setups, inspect the source repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390) and [Haven](https://mods.vintagestory.at/haven) ModDB pages.
