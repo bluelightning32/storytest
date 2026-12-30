@@ -320,7 +320,7 @@ public class MyModTests {
 
 ## 5. Working With Worlds, Chunks, Saves, and Players
 
-[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, and fake players.
+[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, tick stepping, and fake players.
 
 ### Deterministic Chunk Loading and Saving
 
@@ -361,6 +361,23 @@ Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
 - **`LoadChunksInline()`**: Processes queued chunk load requests synchronously on the test thread and runs their `OnLoaded` callbacks before returning, temporarily pausing background chunk loading if it was running.
 - **`SaveGameInline()`**: Runs a world save immediately on the test thread and writes modified chunks into StoryTest's in-memory save storage. Call `SaveGameInline()` before `UnloadChunkColumn` to test save/unload/reload persistence.
 - **`RunMainTasksUntil(int timeoutMillis, Func<bool> cond)`**: Repeatedly runs queued main-thread callbacks until `cond()` returns `true` or `timeoutMillis` elapses. Use this when waiting for asynchronous work such as block lighting updates.
+
+### Stepping Server Ticks Deterministically
+
+A live Vintage Story server targets roughly 30 ticks per second (about 33.3 ms per tick). Entity and block simulation systems update whenever more than 20 ms has elapsed since their previous tick. Waiting in real wall-clock time inside unit tests makes tests slow and sensitive to CPU scheduling jitter, so StoryTest freezes the server's clock after startup (`World.ElapsedMilliseconds` does not drift on its own) and lets you step the server's main loop deterministically:
+
+- **`TestServer.StepTicks(int count, int stepMillis)`**: Executes `count` server main-loop ticks synchronously on the test thread. Each tick advances `World.ElapsedMilliseconds` by `stepMillis` simulated milliseconds. It then ticks elapsed server systems, fires game-tick listeners, and drains main-thread tasks. Game-tick listeners drive entity AI, gravity, `EntityPartitioning`, `WeatherSystemServer`, `MechanicalPowerMod`, and mod tick callbacks.
+- **`TestServer.StepTicks(int count)`**: Convenience overload calling `StepTicks(count, 50)`—50 ms per tick (20 simulated ticks per second). Fifty milliseconds exceeds Vintage Story's 20 ms update interval so entity and block simulation run on every tick. It also stays well below physics's 400 ms per-tick cap, above which Vintage Story's physics loop discards excess substep time.
+
+Pass a larger `stepMillis` (such as 100–250 ms) to advance AI cooldowns or long timers in fewer ticks. Pass a smaller value (such as 33 ms) when a test needs finer movement steps:
+
+```csharp
+using TestServer server = new();
+
+// Advance simulated server time by 10 ticks of 100 ms (1 simulated second)
+// without waiting in real wall-clock time.
+server.StepTicks(10, 100);
+```
 
 ### Creating Fake Players
 

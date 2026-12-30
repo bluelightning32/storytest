@@ -246,6 +246,12 @@ public class TestServer : IDisposable {
     heartBeat.BeginInitialization += () => OnBeginInitialization(vsPath);
 
     Server.Launch();
+
+    // ServerMain.Launch() starts Server.totalUnpausedTime so real wall-clock
+    // time advances ElapsedMilliseconds on a live server. Stop it once launch
+    // finishes so ElapsedMilliseconds stays frozen between calls and advances
+    // by exact simulated milliseconds only when tests call StepTicks().
+    Server.totalUnpausedTime.Stop();
   }
 
   private void OnBeginInitialization(string vsPath) {
@@ -316,6 +322,57 @@ public class TestServer : IDisposable {
         Server.AssetManager.Get("textures/environment/sunlight.png");
     GameCalendar calendar = new(sunlight, 0, 1L);
     Server.GameWorldCalendar = calendar;
+  }
+
+  /// <summary>
+  /// Deterministically advances the server main loop by
+  /// <paramref name="count"/> ticks of 50 ms each without sleeping.
+  /// </summary>
+  /// <param name="count">Number of server ticks to execute.</param>
+  public void StepTicks(int count) { StepTicks(count, 50); }
+
+  /// <summary>
+  /// <para>Deterministically advances the server main loop by
+  /// <paramref name="count"/> ticks of <paramref name="stepMillis"/> simulated
+  /// milliseconds each without sleeping.</para>
+  ///
+  /// <para>Advances <c>ServerMain.totalUnpausedTime</c> (which
+  /// <see cref="TestServer"/> stops once launch completes, so
+  /// <c>ServerMain.ElapsedMilliseconds</c> advances deterministically by exact
+  /// simulated milliseconds with no wall-clock drift) and mirrors the core loop
+  /// of <c>ServerMain.Process</c> (normally driven by
+  /// <c>ServerProgram.Main</c>'s <c>while (!exitState.Exit)</c> loop): ticking
+  /// <see cref="ServerSystem.OnServerTick"/>, invoking
+  /// <c>EventManager.TriggerGameTick</c>, and draining
+  /// <c>ServerMain.ProcessMain</c>.</para>
+  ///
+  /// <para>Cannot call <c>ServerMain.Process</c> directly because it sleeps on
+  /// wall-clock time. Like real <c>ServerMain.Process</c>, this runs on the
+  /// main thread without pausing background <c>ServerThread</c>s; with
+  /// <c>ReducedServerThreads = true</c>, <c>PhysicsManager</c> also runs
+  /// synchronously inline during <c>TriggerGameTick</c>.</para>
+  /// </summary>
+  /// <param name="count">Number of server ticks to execute.</param>
+  /// <param name="stepMillis">Simulated milliseconds per tick.</param>
+  public void StepTicks(int count, int stepMillis) {
+    ArgumentOutOfRangeException.ThrowIfNegative(count);
+    ArgumentOutOfRangeException.ThrowIfNegative(stepMillis);
+
+    for (int tick = 0; tick < count; ++tick) {
+      Server.totalUnpausedTime.AdvanceMilliseconds(stepMillis);
+      long elapsedMs = Server.ElapsedMilliseconds;
+      foreach (ServerSystem system in Systems) {
+        long diff = elapsedMs - system.millisecondsSinceStart;
+        if (diff > system.GetUpdateInterval()) {
+          system.millisecondsSinceStart = elapsedMs;
+          system.OnServerTick((float)diff / 1000f);
+        }
+      }
+      Server.EventManager.TriggerGameTick(elapsedMs, Server);
+      // Drain queued main-thread tasks (ProcessMainThreadTasks) and any pending
+      // client packets, matching the end of ServerMain.Process().
+      Server.ProcessMain();
+    }
   }
 
   /// <summary>
