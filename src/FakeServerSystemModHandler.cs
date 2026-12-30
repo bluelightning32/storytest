@@ -6,6 +6,7 @@ using System.Reflection;
 using Mono.Cecil;
 
 using Vintagestory.API.Common;
+using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.GameContent;
 using Vintagestory.Server;
@@ -27,8 +28,10 @@ namespace Delightful.StoryTest;
 /// <c>$(VINTAGE_STORY)</c> while constructing <see cref="ModLoader"/>,
 /// explicitly loads <c>VSEssentials</c> and <c>VSSurvivalMod</c> without
 /// double-loading copied DLLs, wraps vanilla origins in
-/// <see cref="FilterOrigin"/>, registers <c>CustomAppOrigins</c>, and skips
-/// <c>Lang.Load</c> so translation keys echo as fallback.</para>
+/// <see cref="FilterOrigin"/>, registers <c>CustomAppOrigins</c>, skips
+/// <c>Lang.Load</c> so translation keys echo as fallback, skips offline ModDB
+/// HTTP safety-list fetches during <see cref="OnBeginConfiguration"/>, and
+/// omits <c>BaseDirectory/..</c> when <c>modinfo.json</c> is absent.</para>
 /// </summary>
 // Sealed to satisfy RCS1225 (private constructor).
 sealed class FakeServerSystemModHandler : ServerSystemModHandler {
@@ -77,15 +80,37 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     return result;
   }
 
+  public override void OnBeginConfiguration() {
+    // Skip ServerSystemModHandler's background ModDbUtil.LoadBlockedModsAsync
+    // HTTP call so offline and sandboxed unit tests do not emit 403 retries.
+    IServerEventAPI eventApi = ((ICoreServerAPI)_server.Api).Event;
+    MethodInfo onServerStage = eventApi.GetType().GetMethod(
+        "OnServerStage",
+        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+    onServerStage.Invoke(eventApi, [EnumServerRunPhase.Configuration]);
+  }
+
   public override void OnLoadAssets() {
     // AppDomain.CurrentDomain.BaseDirectory points to something like
     // "source/test/bin/Debug/net10.0". The mod loader expects mods to either be
-    // in zip files or subdirectories with a modinfo.json. The project mod DLL
-    // and modinfo.json were copied to the net10.0 directory. Adding its parent
-    // directory to the search path causes ModLoader.LoadModInfos to view
+    // in zip files or subdirectories with a modinfo.json. When a mod test
+    // project copies its modinfo.json into the output directory, adding its
+    // parent directory to the search path causes ModLoader.LoadModInfos to view
     // net10.0 as the mod's subdirectory and load the project DLL from there.
-    string testModDir =
-        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..");
+    // Skip adding the parent directory when no modinfo.json is present (such as
+    // in StoryTest's own self-tests) so ModLoader does not log a spurious
+    // "Missing modinfo.json" error.
+    bool hasModInfo = File.Exists(
+        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "modinfo.json"));
+    string[] modSearchPaths =
+        hasModInfo ? [Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")]
+                   : [];
+    if (!hasModInfo) {
+      _server.Api.Logger.Notification(
+          "No modinfo.json found in {0}; skipping test output directory from " +
+              "mod discovery.",
+          AppDomain.CurrentDomain.BaseDirectory);
+    }
 
     // The ModLoader constructor calls the ModCompilationContext constructor.
     // That constructor loads some VS DLLs. It loads them from
@@ -95,7 +120,7 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     // set with `AppDomain.CurrentDomain.SetData` or `AppContext.SetData`.
     // `AppContext.SetData` is preferred because it was introduced later.
     AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", _vsPath);
-    Loader = new(_server.Api, [testModDir], _server.progArgs.TraceLog);
+    Loader = new(_server.Api, modSearchPaths, _server.progArgs.TraceLog);
     // Reset the AppDomain.CurrentDomain.BaseDirectory.
     AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", null);
 

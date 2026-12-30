@@ -468,7 +468,13 @@ using TestServer server = new(options);
 
 - **Symptom**: `TestServer` boots cleanly, but `server.Api.ModLoader.GetModSystem<MyModSystem>()` returns `null`.
 - **Cause**: `modinfo.json` was missing from the test project's compiled output directory, so Vintage Story's mod loader did not treat that directory as a mod folder.
-- **How to confirm via logs**: Inspect `server.Logger.Entries` (or call `options.LogToTestContext()` / `options.LogTo(...)`) and check the `Mods, sorted by dependency:` line. When `modinfo.json` is missing, your mod's `modid` will not appear in that list.
+- **How to confirm via logs**: Inspect `server.Logger.Entries` (or call `options.LogToTestContext()` / `options.LogTo(...)`). When `modinfo.json` is missing, StoryTest logs:
+
+  ```text
+  No modinfo.json found in .../MyMod.Tests/bin/Debug/net10.0/; skipping test output directory from mod discovery.
+  ```
+
+  You will also see `Mods, sorted by dependency: game, survival` without your mod's `modid`.
 
 Check your test project's build output directory on disk (for example, `MyMod.Tests/bin/Debug/net10.0/` or `test/bin/Debug/net10.0/`) and verify that **both** `modinfo.json` and your compiled mod DLL (`MyMod.dll`) are present side by side. If `modinfo.json` is missing, ensure your mod project marks `<Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />` (as in `vsmodtemplate`) or add the `CopyModInfo` `<Target>` shown in Section 2.
 

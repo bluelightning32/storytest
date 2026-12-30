@@ -217,9 +217,16 @@ public class TestLoggerTest {
     Assert.IsNotEmpty(server.Logger.Entries);
     Assert.Contains((LogEntry e) => e.Message.Contains("Launching server..."),
                     server.Logger.GetEntries(EnumLogType.Event));
+    Assert.Contains((LogEntry e) => e.Message.Contains("No modinfo.json found"),
+                    server.Logger.GetEntries(EnumLogType.Notification));
+    Assert.DoesNotContain((string message) =>
+                              message.Contains("Missing modinfo.json"),
+                          server.Logger.Errors);
     string formatted = server.Logger.FormatCapturedLogs();
     Assert.Contains("[Event]", formatted);
     Assert.Contains("Launching server...", formatted);
+    Assert.Contains("[Notification]", formatted);
+    Assert.Contains("No modinfo.json found", formatted);
 
     Block granite =
         server.World.GetBlock(new AssetLocation("game:rock-granite"));
