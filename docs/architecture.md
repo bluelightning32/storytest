@@ -11,7 +11,7 @@ StoryTest runs real Vintage Story server code inside a standard .NET test runner
 Four architectural layers cooperate to make an ordinary .NET test host behave like a controlled Vintage Story server:
 
 1. **Runtime environment adaptation**: Vintage Story expects to execute from its installation directory alongside `Lib/`, `Mods/`, and `assets/`. A test runner executes from a test project's build folder instead. This layer redirects assembly loading, native libraries, base asset paths, and runtime data paths so tests run without altering the game installation or user game data.
-2. **Server lifecycle control**: A standalone server runs continuously against wall-clock time until stopped externally. Unit tests need fast startup, deterministic chunk stepping, and clean teardown. This layer intercepts server boot before configuration begins, drives chunk loads and saves synchronously during tests, and drains background packet building on disposal.
+2. **Server lifecycle control**: A standalone server runs continuously against wall-clock time until stopped externally. Unit tests need fast startup, deterministic chunk stepping, and clean teardown. This layer intercepts server boot before configuration begins, drives chunk loads and saves synchronously during tests, and drains background packet building and joins background threads cleanly on disposal.
 3. **Subsystem substitution and filtering**: Real Vintage Story subsystems write savegames to disk, contact external servers, and load tens of thousands of vanilla assets. This layer swaps incompatible subsystems for in-memory fakes. It also filters `ServerSystem`s and vanilla assets according to `ServerOptions`.
 4. **Engine internals access**: Much of Vintage Story's server orchestration and subsystem wiring is `private` or `internal` inside `VintagestoryLib`. This layer presents a typed surface (`src/extensions/`) over those members. Keeping reflection isolated behind typed wrappers keeps fakes readable and eases upgrades across Vintage Story releases.
 
@@ -72,7 +72,12 @@ At `Initialization`, the fake's callback substitutes required fakes and filters 
 
 **Deterministic chunk operations and offline players**: Rather than racing background chunk workers, `TestServer` exposes synchronous helpers (`SetChunkDBThreadPaused`, `LoadChunksInline`, `SaveGameInline`, and `RunMainTasksUntil`). Those helpers pause `chunkdbthread` and invoke Vintage Story's own chunk-supply, autosave, database-save, and main-thread task steps inline on the test thread. `GetOrAddPlayer` creates and registers a `ServerPlayer` backed by a `ConnectedClient` and fresh `ServerWorldPlayerData`.
 
-**Disposal**: `TestServer.Dispose()` invokes `ServerMain.WaitOnBuildServerAssetsPacket()` before calling `Server.Dispose()`, preventing `BuildServerAssetsPacket` from accessing a nulled `ServerMain.Logger` during teardown.
+**Fast, race-free teardown**: `TestServer.Dispose()` is idempotent and replaces `ServerMain.Stop()`'s 520 ms polling loop with four deterministic steps:
+
+1. Wait for the background asset-packet builder task to finish completely (not merely publish its packet buffer), closing the race where disposal nulls `ServerMain.Logger` mid-log.
+2. Mark the server stopped in hard-exit mode (skipping save-on-shutdown), ensure `ServerMain.Logger` is active, and enter `Shutdown`.
+3. Cancel this server's per-instance `ServerThreadsCts`, join each live thread (up to 1 second each), invoke `ShutDown()` on this server's `ServerThreadLoops` (avoiding process-global `ServerThread.shouldExit` so concurrent `TestServer` instances keep running), and enter `Exit`.
+4. Dispose `ServerMain` and release the active-server scope so shared static state cleans up only when the final server exits.
 
 ---
 
@@ -120,4 +125,4 @@ Each fake class documents its full specification in XML doc comments so details 
 
 StoryTest leaves `GameOrigin` and `CustomAppOrigins` unfiltered so core engine files and every asset belonging to the mod under test always load. Vanilla `CustomModOrigins` are wrapped in `FilterOrigin`, which leaves `worldproperties` and `config` open and filters all other categories against `ServerOptions` allowlists when `DisallowByDefault` is `true`.
 
-When a category's allowlist is empty, `FilterOrigin` returns an empty list immediately instead of scanning ~20,000 disallowed survival files. That cuts `AssetManager.AddExternalAssets` from ~273 ms to ~5 ms.
+When a category's allowlist is empty, `FilterOrigin` returns an empty list immediately instead of scanning ~20,000 disallowed survival files. That cuts `AssetManager.AddExternalAssets` from ~273 ms to ~5 ms. Stopping and joining `Serverthreads` on disposal also prevents a ~9-thread-per-server leak across repeated runs (previously process thread counts grew from 42 to 124 and degraded warm startup past 2,000 ms).

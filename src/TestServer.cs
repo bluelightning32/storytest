@@ -64,20 +64,32 @@ public class TestServer : IDisposable {
     TestServerScope.Instance.Acquire(this);
 
     try {
-      // GamePaths.Logs points to a directory relative to the application base.
-      // Even the NullLogger tries to archive old log files in the log
-      // directory. So the directory must be created first.
+      // Mirrors ServerProgram..ctor's GamePaths.EnsurePathsExist() for Logs/.
+      // Even NullLogger scans GamePaths.Logs in Logger's base constructor to
+      // archive old log files, so the directory must exist first.
       Directory.CreateDirectory(GamePaths.Logs);
 
+      // Mirrors ServerProgram.Main setting ServerMain.Logger before
+      // constructing ServerMain, and ServerMain.Launch / Stop initializing
+      // FrameProfiler.
       ServerMain.Logger = options.Logger;
+      ServerMain.FrameProfiler ??= new FrameProfilerUtil((string _) => {});
 
       string[] rawArgs = [];
       ServerProgramArgs programArgs = new();
+      // A real dedicated multiplayer server passes isDedicatedServer: true
+      // (the constructor default), which starts a stdin ServerConsole, binds
+      // TCP/UDP sockets in AfterConfigLoaded(), enables public advertising,
+      // UPnP, and default multiplayer whitelisting, and serializes
+      // Packet_ServerAssets into bytes on startup. TestServer passes false
+      // (matching Vintage Story's singleplayer integrated server) with
+      // ReducedServerThreads = true to skip sockets, console stdin, and
+      // unneeded packet serialization.
+      //
+      // ServerProgram.Main assigns exitState before calling Launch().
       Server = new(options.ServerArgs, rawArgs, programArgs,
-                   false) {// This would normally be set by ServerProgram.Main.
-                           exitState = new GameExitState(),
-                           ReducedServerThreads = true
-      };
+                   false) { exitState = new GameExitState(),
+                            ReducedServerThreads = true };
 
       FakeMain(vsPath);
 
@@ -89,15 +101,29 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
-  /// Simulates ServerProgram.Main
+  /// Mirrors the pre-launch initialization in <c>ServerProgram.Main</c>
+  /// (assigning <c>TyronThreadPool.Inst.Logger</c> and calling
+  /// <c>Lang.PreLoad</c> so translation key fallback works without loading full
+  /// locale files).
   /// </summary>
-  /// <param name="vsPath"></param>
-  /// <returns></returns>
   private void FakeMain(string vsPath) {
     TyronThreadPool.Inst.Logger = Options.Logger;
     Lang.PreLoad(Options.Logger, Path.Combine(vsPath, "assets"));
   }
 
+  /// <summary>
+  /// <para>Shuts down and disposes <see cref="Server"/>, mirroring
+  /// <c>ServerProgram.Main</c>'s exit sequence (<c>ServerMain.Stop</c> followed
+  /// by <c>ServerMain.Dispose</c>).</para>
+  ///
+  /// <para>Cancels this server's <c>ServerThreadsCts</c>, joins its threads,
+  /// and calls <c>ShutDown()</c> on its <c>ServerThreadLoops</c> instead of
+  /// mutating process-global <c>ServerThread.shouldExit</c> or waiting through
+  /// <c>ServerMain.Stop</c>'s 500 ms grace-timer polling loop, so concurrent
+  /// <see cref="TestServer"/> instances are unaffected. Also waits for
+  /// <c>BuildServerAssetsPacket</c> to finish on <c>TyronThreadPool</c> before
+  /// <c>ServerMain.Dispose</c> nulls static <c>ServerMain.Logger</c>.</para>
+  /// </summary>
   public void Dispose() {
     if (_disposed) {
       return;
@@ -105,13 +131,69 @@ public class TestServer : IDisposable {
     _disposed = true;
 
     try {
-      // ServerMain schedules BuildServerAssetsPacket on TyronThreadPool. The
-      // ServerMain Dispose method does not wait for the task to finish, and it
-      // nulls out the Logger field. When BuildServerAssetsPacket runs, it can
-      // try to access the null logger and throw an exception. To workaround
-      // this, wait for BuildServerAssetsPacket to finish before tearing down
-      // the server.
-      WaitOnBuildServerAssetsPacket();
+      // Vintage Story itself has a shutdown race here: ServerMain.Launch()
+      // queues BuildServerAssetsPacket on TyronThreadPool (task name
+      // "serverassetspacket"), and neither ServerMain.Stop() nor
+      // ServerMain.Dispose() waits for it before ServerMain.Dispose() nulls
+      // static ServerMain.Logger. Normal servers stay running long enough that
+      // the task finishes beforehand, but short-lived unit tests dispose
+      // milliseconds after launch and reliably hit NullReferenceException when
+      // the task logs.
+      //
+      // WaitOnBuildServerAssetsPacket() alone is not enough when
+      // isDedicatedServer is false: it returns as soon as
+      // serverAssetsPacket.packet is assigned, before
+      // BuildServerAssetsPacket finishes CreatePacketIdentification and
+      // Logger.VerboseDebug. Poll TyronThreadPool.Inst.RunningTasks until
+      // "serverassetspacket" finishes running.
+      Server.WaitOnBuildServerAssetsPacket();
+      Stopwatch packetWait = Stopwatch.StartNew();
+      while (packetWait.ElapsedMilliseconds < 5000 &&
+             TyronThreadPool.Inst.RunningTasks.Values.Contains(
+                 "serverassetspacket")) {
+        Thread.Sleep(1);
+      }
+
+      // Mirrors ServerMain.Stop() setting stopped/exitState before calling
+      // Server.EnterRunPhase(EnumServerRunPhase.Shutdown) below. HardExit
+      // causes FakeServerSystemLoadAndSaveGame.OnBeginShutdown() to skip
+      // save-on-shutdown, and EnterRunPhase(Shutdown) invokes
+      // FakeServerSystemModHandler.OnBeginShutdown() to dispose ModSystems.
+      Server.stopped = true;
+      Server.exitState.Mode = EnumExitMode.HardExit;
+      // TestServerScope.Release() restores ServerMain.Logger to a surviving
+      // server after disposal finishes. Set it to this server's logger first
+      // so Shutdown and Exit logs emitted below go to this server's logger
+      // even if a newer overlapping TestServer replaced the global field.
+      ServerMain.Logger = Options.Logger;
+      Server.EnterRunPhase(EnumServerRunPhase.Shutdown);
+
+      // Normal VS: ServerMain.Stop() sets process-global
+      // ServerThread.shouldExit = true and polls in 500 ms increments before
+      // cancelling ServerThreadsCts.
+      // Why TestServer differs: ServerThread.shouldExit is shared across every
+      // ServerThread in the process, so setting it would also stop threads
+      // belonging to any concurrently running TestServer, and the 500 ms poll
+      // slows every test down.
+      // What TestServer does: Cancel only this server's per-instance
+      // ServerThreadsCts (checked on every ServerThread's 1 ms loop; UdpSending
+      // and clientPacketsParser check per-instance Server.stopped / exitState),
+      // join this server's threads directly, and invoke ShutDown() on this
+      // server's ServerThreadLoops so OnSeperateThreadShutDown() still runs.
+      Server.ServerThreadsCts.Cancel();
+      foreach (Thread thread in Server.Serverthreads) {
+        if (thread.IsAlive) {
+          thread.Join(1000);
+        }
+      }
+      foreach (ServerThread threadLoop in Server.ServerThreadLoops) {
+        threadLoop.ShutDown();
+      }
+
+      // Mirrors ServerMain.Stop entering Exit so Server.DidExit() becomes true.
+      Server.EnterRunPhase(EnumServerRunPhase.Exit);
+
+      // Mirrors ServerProgram.Main calling server.Dispose() after Stop().
       Server.Dispose();
     } finally {
       TestServerScope.Instance.Release(this);
@@ -232,18 +314,8 @@ public class TestServer : IDisposable {
 
     IAsset sunlight =
         Server.AssetManager.Get("textures/environment/sunlight.png");
-    FieldInfo gameWorldCalendarField = Server.GetType().GetField(
-        "GameWorldCalendar", BindingFlags.Instance | BindingFlags.NonPublic);
     GameCalendar calendar = new(sunlight, 0, 1L);
-    gameWorldCalendarField.SetValue(Server, calendar);
-  }
-
-  private void WaitOnBuildServerAssetsPacket() {
-    MethodInfo methodInfo =
-        typeof(ServerMain)
-            .GetMethod("WaitOnBuildServerAssetsPacket",
-                       BindingFlags.Instance | BindingFlags.NonPublic);
-    methodInfo.Invoke(Server, []);
+    Server.GameWorldCalendar = calendar;
   }
 
   /// <summary>
@@ -312,7 +384,8 @@ public class TestServer : IDisposable {
         return typed;
       }
     }
-    throw new InvalidOperationException("Server is missing the " + nameof(T));
+    throw new InvalidOperationException("Server is missing the " +
+                                        typeof(T).Name);
   }
 
   public ServerSystemAutoSaveGame GetServerSystemAutoSaveGame() {

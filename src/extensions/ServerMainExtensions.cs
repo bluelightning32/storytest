@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Reflection;
 
+using Vintagestory.API.Server;
+using Vintagestory.Common;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest.Extensions;
@@ -42,6 +44,52 @@ public static class ServerMainExtensions {
                           BindingFlags.Instance | BindingFlags.NonPublic);
         return (List<ServerThread>)systemsField.GetValue(server);
       }
+    }
+
+    /// <summary>
+    /// Gets or sets the server's internal <see cref="GameCalendar"/> instance.
+    /// </summary>
+    public GameCalendar GameWorldCalendar {
+      get {
+        FieldInfo calendarField =
+            typeof(ServerMain)
+                .GetField("GameWorldCalendar",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
+        return (GameCalendar)calendarField.GetValue(server);
+      }
+      set {
+        FieldInfo calendarField =
+            typeof(ServerMain)
+                .GetField("GameWorldCalendar",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
+        calendarField.SetValue(server, value);
+      }
+    }
+
+    /// <summary>
+    /// Waits for Vintage Story's asynchronous <c>BuildServerAssetsPacket</c>
+    /// background task to finish before shutting down the server.
+    /// </summary>
+    public void WaitOnBuildServerAssetsPacket() {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("WaitOnBuildServerAssetsPacket",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, []);
+    }
+
+    /// <summary>
+    /// Transitions <see cref="ServerMain"/> to <paramref name="runPhase"/>,
+    /// invoking the matching lifecycle hook on every active
+    /// <see cref="ServerSystem"/>.
+    /// </summary>
+    /// <param name="runPhase">Target server run phase.</param>
+    public void EnterRunPhase(EnumServerRunPhase runPhase) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("EnterRunPhase",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [runPhase]);
     }
   }
 }
