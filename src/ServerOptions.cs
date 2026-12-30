@@ -21,7 +21,7 @@ public class ServerOptions {
   /// 1. The ASSET_ORIGINS environmental variable, if set.
   /// 2. Parent directories of all loaded assemblies that contain a resources or
   /// an assets folder. Only some parent directories are searched, based on how
-  /// most mod build systems origanize their bin directory within a solution.
+  /// most mod build systems organize their bin directory within a solution.
   /// </para>
   /// </summary>
   public string[] AssetOrigins = null;
@@ -69,19 +69,16 @@ public class ServerOptions {
   /// this list is allowed to stay in the server. If a system matches both the
   /// allowlist and denylist, then the allowlist wins.
   /// </summary>
-  public List<Type> AllowSystems = [
-    typeof(FakeServerSystemModHandler), typeof(FakeServerSystemLoadAndSaveGame),
-    typeof(ServerSystemLoadConfig), typeof(ServerSystemAutoSaveGame),
-    typeof(ServerSystemRelight)
-  ];
+  public List<Type> AllowSystems = [];
+
   /// <summary>
   /// Server systems to disallow from starting. Any system that inherits from a
   /// type in this list is removed from the server at start up. If a system
   /// matches both the allowlist and denylist, then the allowlist wins. By
-  /// default, typeof(ServerSystem) is in the list to deny all systems by
-  /// default.
+  /// default, only <see cref="ServerSystemUpnp"/> is denied so all other safe
+  /// server systems run.
   /// </summary>
-  public List<Type> DenySystems = [typeof(ServerSystem)];
+  public List<Type> DenySystems = [typeof(ServerSystemUpnp)];
 
   public StartServerArgs ServerArgs =
       new() { PlayStyle = "creativebuilding", WorldType = "superflat" };
@@ -187,7 +184,7 @@ public class ServerOptions {
         return false;
       }
     }
-    // Types that match neither list are allowed.
+    // Systems that match neither list are allowed.
     return true;
   }
 

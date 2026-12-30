@@ -3,13 +3,15 @@ using Vintagestory.Server;
 namespace Delightful.StoryTest;
 
 /// <summary>
-/// <para>Replaces any disallowed <see cref="ServerSystem"/> entry in the
-/// original <c>ServerMain.Systems</c> array during
-/// <c>TestServer.OnBeginInitialization</c>.</para>
+/// <para>Placeholder <see cref="ServerSystem"/> that
+/// <c>TestServer.OnBeginInitialization</c> installs in place of disallowed
+/// entries in the original <c>ServerMain.Systems</c> and
+/// <c>ChunkServerThread.serversystems</c> arrays.</para>
 ///
 /// <para>Required whenever a test denies any <see cref="ServerSystem"/>
-/// positioned after <c>HeartbeatSystem</c> (such as <c>ServerUdpNetwork</c>).
-/// Users cannot disable this stub when denying systems because
+/// positioned after <c>HeartbeatSystem</c> (such as <c>ServerUdpNetwork</c>)
+/// or running on <c>ChunkServerThread</c>. Users cannot disable this stub when
+/// denying systems because
 /// <c>ServerMain.EnterRunPhase(EnumServerRunPhase.Initialization)</c> caches
 /// the <c>Systems</c> array before iterating; without this stub, denying
 /// <c>ServerSystemEntitySimulation</c> fails startup in

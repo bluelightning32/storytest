@@ -12,10 +12,10 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 
 ## What StoryTest Offers
 
-- **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default it starts a focused subset of 5 of 33 server subsystems (4 replaced by test-friendly fakes) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
+- **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. It enables 32 of 33 safe core server subsystems by default (4 replaced by test-friendly fakes, excluding only `ServerSystemUpnp`) alongside `VSEssentials`, `VSSurvivalMod`, and the mod under test.
 - **Allowlisted vanilla assets — speed vs. explicit setup**: Every asset belonging to the mod under test loads automatically, while vanilla survival assets are excluded unless listed by filename. Skipping ~14,000 unneeded vanilla blocks and ~4,400 items speeds up startup by roughly 10×. Because vanilla assets are excluded by default, each test must list any vanilla blocks, items, or recipes it uses. Vanilla assets also depend on companion assets in other categories, such as a block looking up an item it drops or produces at startup. Loading broad sets of vanilla blocks without their companion items can therefore cause unrelated vanilla blocks to fail during startup.
 - **In-memory worlds with deterministic chunk loading**: World saves stay strictly in memory rather than modifying real Vintage Story save files on disk, so each test starts clean. Tests can pause background chunk loading and trigger chunk loads or saves synchronously on demand, avoiding flaky `Thread.Sleep` waits.
-- **Works with any .NET test framework**: StoryTest is a plain .NET library that drops into MSTest, xUnit, or NUnit inside `dotnet test` and IDE test explorers. It also ships a small optional log helper for MSTest. Unlike Atlas (which requires xUnit v2 or its standalone CLI) or VinTest (which uses a custom in-game runner outside `dotnet test`), mod authors keep whichever .NET test framework they already use.
+- **Works with any .NET test framework**: StoryTest is a plain .NET library that drops into MSTest, xUnit, or NUnit inside `dotnet test` and IDE test explorers. It captures logs in memory via `TestLogger` with optional output forwarding to any .NET test runner. Unlike Atlas (which requires xUnit v2 or its standalone CLI) or VinTest (which uses a custom in-game runner outside `dotnet test`), mod authors keep whichever .NET test framework they already use.
 - **No game window, no login, no internet required**: StoryTest never opens a graphical window, checks a Vintage Story account login, or contacts ModDB. Tests therefore run quietly in the background during development and work offline. They also pass on automated continuous integration (CI) build servers (such as GitHub Actions) with no graphics card or stored credentials.
 
 ### Mods Using StoryTest
@@ -69,7 +69,7 @@ Two other active testing frameworks serve Vintage Story modders: [Atlas](https:/
 
 Each framework makes a distinct trade-off across those axes:
 
-- **StoryTest (selective in-process unit test library)**: Starts a minimal subset of real Vintage Story server subsystems inside any .NET test runner with allowlisted vanilla assets and in-memory saves. Planned work enables more real server subsystems and adds a headless `TestClient` for real `ShapeTesselator` and `TextureAtlas` tests without OpenGL.
+- **StoryTest (selective in-process unit test library)**: Starts 32 safe real Vintage Story server subsystems inside any .NET test runner with allowlisted vanilla assets and in-memory saves. Planned work adds tier presets and a headless `TestClient` for real `ShapeTesselator` and `TextureAtlas` tests without OpenGL.
 - **Atlas (full headless server integration harness)**: Boots a complete, unmodified headless Vintage Story server inside `dotnet test` (xUnit v2) or its parallel `atlas` CLI. Every test class loads all vanilla items, blocks, entities, recipes, and server systems into a temporary folder on disk.
 - **VinTest (out-of-process full client runner)**: Launches the actual graphical `Vintagestory` executable against an existing singleplayer save with a companion test mod (`GametestModsystemBase`). Tests run step chains interleaved with live game ticks, write `TestResults/results.json`, and exit the game.
 
@@ -123,4 +123,6 @@ Inspecting both frameworks alongside real mod test suites highlights capabilitie
 
 ## Next Steps
 
-See the [User Guide](docs/user-guide.md) to add StoryTest to a mod test project, configure `ServerOptions`, and run a first unit test. The `test/` directory in this repository contains self-tests demonstrating `TestServer`, `ServerOptions`, and inline chunk loading. For complete external mod setups, inspect the source repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390), [Haven](https://mods.vintagestory.at/haven), and [Lambda](https://mods.vintagestory.at/lambda) ModDB pages.
+Start with the [User Guide](docs/user-guide.md) to set up a mod test project and write your first unit test.
+
+For real-world setups, inspect the repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390), [Haven](https://mods.vintagestory.at/haven), and [Lambda](https://mods.vintagestory.at/lambda) ModDB pages, or browse StoryTest's own self-tests in `test/`.

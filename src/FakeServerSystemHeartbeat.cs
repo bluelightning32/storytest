@@ -20,7 +20,10 @@ namespace Delightful.StoryTest;
 ///
 /// <para>Exposes the <see cref="BeginInitialization"/> callback so
 /// <see cref="TestServer"/> can substitute fakes and filter
-/// <c>ServerMain.Systems</c> before configuration begins.</para>
+/// <c>ServerMain.Systems</c> before configuration begins, and omits
+/// <c>base.OnBeginRunGame()</c> so <see cref="ServerSystemHeartbeat"/> never
+/// writes <c>serverconfig.json</c> to disk or attempts master-server
+/// registration.</para>
 /// </summary>
 class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
 (server) {
@@ -38,4 +41,6 @@ class FakeServerSystemHeartbeat(ServerMain server) : ServerSystemHeartbeat
     BeginInitialization?.Invoke();
     base.OnBeginInitialization();
   }
+
+  public override void OnBeginRunGame() {}
 }

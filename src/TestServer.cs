@@ -13,6 +13,7 @@ using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.Server;
+using Vintagestory.Server.Systems;
 
 namespace Delightful.StoryTest;
 
@@ -26,11 +27,11 @@ namespace Delightful.StoryTest;
 /// fake subsystem (<see cref="FakeServerSystemHeartbeat"/>,
 /// <see cref="FakeServerSystemModHandler"/>,
 /// <see cref="FakeServerSystemLoadConfig"/>,
-/// <see cref="FakeServerSystemLoadAndSaveGame"/>,
-/// <see cref="FakeGameDbConnection"/>). Only process-level bootstrap/teardown
-/// steps that happen outside <see cref="ServerSystem"/> hooks (or that sleep
-/// on wall-clock time in real <c>ServerMain</c>) live directly in this
-/// class.</para>
+/// <see cref="FakeServerSystemLoadAndSaveGame"/>, and
+/// <see cref="FakeGameDbConnection"/>). Only
+/// process-level bootstrap/teardown steps that happen outside
+/// <see cref="ServerSystem"/> hooks (or that sleep on wall-clock time in real
+/// <c>ServerMain</c>) live directly in this class.</para>
 /// </summary>
 public class TestServer : IDisposable {
   public ServerMain Server;
@@ -56,6 +57,14 @@ public class TestServer : IDisposable {
 
   public TestServer() : this(new ServerOptions()) {}
 
+  /// <summary>
+  /// Boots a <see cref="ServerMain"/> configured by <paramref name="options"/>.
+  /// Mirrors <c>ServerProgram</c>'s constructor and <c>ServerProgram.Main</c>
+  /// (setting <c>GamePaths</c>, logger, <c>Lang.PreLoad</c>, constructing
+  /// <see cref="ServerMain"/>, and calling <see cref="ServerMain.Launch"/>),
+  /// all of which execute before <see cref="ServerMain.Launch"/> creates any
+  /// <see cref="ServerSystem"/>.
+  /// </summary>
   public TestServer(ServerOptions options) {
     Options = options;
     string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
@@ -218,28 +227,28 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
-  /// Sets GamePaths.AssetsPath to the correct VS location. This path is only
-  /// for the Vintage Story assets. It does not include any mod assets.
+  /// Sets <c>GamePaths.AssetsPath</c> to the Vintage Story installation's
+  /// <c>assets/</c> directory. Normally <c>GamePaths</c>'s static constructor
+  /// derives <c>AssetsPath</c> from
+  /// <c>AppDomain.CurrentDomain.BaseDirectory</c> (the game install folder),
+  /// which in a test runner points to the test output directory instead.
   /// </summary>
-  /// <param name="vsPath">Location where Vintage Story is installed</param>
+  /// <param name="vsPath">Location where Vintage Story is installed.</param>
   static private void SetVSAssetsPath(string vsPath) {
-    // When Vintage Story starts up normally, AssetsPath is set based
-    // AppDomain.CurrentDomain.BaseDirectory. However, in a test environment,
-    // that directory instead points to the test location.
-    // AppDomain.CurrentDomain.BaseDirectory can be temporarily overwritten, but
-    // GamePaths sets AssetsPath using a static constructor. So there's no good
-    // opportunity to temporarily override it. So instead the variable must be
-    // set using reflection.
     PropertyInfo assetsPathProp = typeof(GamePaths).GetProperty("AssetsPath");
     assetsPathProp.GetSetMethod(true).Invoke(null,
                                              [Path.Combine(vsPath, "assets")]);
   }
 
   /// <summary>
-  /// This simulates ServerMain.Launch, but performs a subset of the
-  /// functionality.
+  /// Installs <see cref="FakeServerSystemHeartbeat"/> onto
+  /// <c>ServerMain.HeartbeatSystem</c> and calls the real
+  /// <see cref="ServerMain.Launch"/>. Because <c>ServerMain.Launch</c> creates
+  /// all 33 <see cref="ServerSystem"/>s and 5 core threads internally with no
+  /// configuration hook, hooking <c>HeartbeatSystem</c> is how
+  /// <see cref="TestServer"/> intercepts launch to substitute fake subsystems
+  /// and remove disallowed systems/threads.
   /// </summary>
-  /// <param name="vsPath"></param>
   private void FakeLaunch(string vsPath) {
     FakeServerSystemHeartbeat heartBeat =
         FakeServerSystemHeartbeat.Install(Server);
@@ -254,40 +263,110 @@ public class TestServer : IDisposable {
     Server.totalUnpausedTime.Stop();
   }
 
+  /// <summary>
+  /// Runs from <see cref="FakeServerSystemHeartbeat.OnBeginInitialization"/>
+  /// right after <see cref="ServerMain.Launch"/> populates
+  /// <c>ServerMain.Systems</c> and <c>ServerMain.Serverthreads</c>. Substitutes
+  /// required fake subsystems, filters <c>ServerMain.Systems</c> per
+  /// <see cref="ServerOptions"/>, and strips dedicated threads whose owning
+  /// system was excluded.
+  /// </summary>
   private void OnBeginInitialization(string vsPath) {
     ServerSystem[] originalSystems = Systems;
     List<ServerSystem> newSystems = [];
     bool hasRelight = false;
+    bool hasCompressChunks = false;
+    bool hasBlockSimulation = false;
+    bool hasUdpNetwork = false;
+    bool hasChunkThreadSystem = false;
+
     for (int i = 0; i < originalSystems.Length; ++i) {
       MaybeReplaceServerSystem(vsPath, ref originalSystems[i]);
       if (Options.IsServerSystemAllowed(originalSystems[i].GetType())) {
-        newSystems.Add(originalSystems[i]);
-        if (originalSystems[i] is ServerSystemRelight) {
+        ServerSystem system = originalSystems[i];
+        newSystems.Add(system);
+        if (system is ServerSystemRelight) {
           hasRelight = true;
+        } else if (system.GetType().Name == "ServerSystemCompressChunks") {
+          hasCompressChunks = true;
+        } else if (system is ServerSystemBlockSimulation) {
+          hasBlockSimulation = true;
+        } else if (system is ServerUdpNetwork) {
+          hasUdpNetwork = true;
+        } else if (system is FakeServerSystemLoadAndSaveGame ||
+                   system.GetType().Name == "ServerSystemSupplyChunks" ||
+                   system.GetType().Name == "ServerSystemUnloadChunks") {
+          hasChunkThreadSystem = true;
         }
       } else {
-        // OnInitialize is called while ServerMain.EnterRunPhase is in the
-        // middle of calling OnBeginInitialization on every system.
-        // EnterRunPhase saves the list of systems before iterating through
-        // them. So to prevent the remaining systems from getting
-        // OnBeginInitialization called, replace all of the entries with no-op
-        // systems. To prevent the systems from getting called on the next
-        // phase, replace the array.
+        // ServerMain.EnterRunPhase(Initialization) caches the original Systems
+        // array before iterating. Replacing rejected slots in place with
+        // NoOpServerSystem prevents systems after HeartbeatSystem from running
+        // OnBeginInitialization in the in-flight loop, while assigning the
+        // filtered array below prevents them from running in later phases.
+        ReplaceChunkThreadSystemWithNoOp(originalSystems[i]);
         originalSystems[i] = new NoOpServerSystem(Server);
       }
     }
     Systems = [..newSystems];
+
+    // ServerMain.Launch populates Serverthreads before Initialization and
+    // starts every thread right after RunGame. Strip individual threads whose
+    // owning ServerSystem was excluded above.
     if (!hasRelight) {
-      // The relight thread will stop the server if the ServerSystemRelight is
-      // not present. So remove the relight thread.
-      int removed = Server.Serverthreads.RemoveAll(
-          (Thread thread) => thread.Name == "Relight");
-      Debug.Assert(removed == 1);
-      removed = Server.ServerThreadLoops.RemoveAll(
-          (ServerThread thread) => thread.serversystems.Any(
-              (ServerSystem system) => system is ServerSystemRelight));
-      Debug.Assert(removed == 1);
+      // The Relight thread stops the server if ServerSystemRelight is absent.
+      RemoveServerThread("Relight");
     }
+    if (!hasCompressChunks) {
+      RemoveServerThread("CompressChunks");
+    }
+    if (!hasBlockSimulation) {
+      RemoveServerThread("ServerBlockTicks");
+    }
+    if (!hasUdpNetwork) {
+      // ServerUdpNetwork owns PhysicsManager (constructing it in
+      // ServerUdpNetwork's constructor), and the dependency with
+      // ServerSystemEntitySimulation goes both ways:
+      // ServerUdpNetwork.OnBeginInitialization wires es.physicsManager = this
+      // (throwing if ServerSystemEntitySimulation is missing), and
+      // ServerSystemEntitySimulation dereferences physicsManager and
+      // Server.ServerUdpNetwork.physicsManager.
+      //
+      // ServerMain.Launch() creates the "UdpSending" thread for
+      // ServerUdpNetwork. Because TestServer sets ReducedServerThreads = true,
+      // PhysicsManager clamps maxPhysicsThreads = 1 and skips creating
+      // "physicsManager2..N" (named via LoadBalancer) and
+      // "physicsManagerHelper" threads altogether, so only "UdpSending" needs
+      // to be removed here.
+      RemoveServerThread("UdpSending");
+    }
+    if (!hasChunkThreadSystem) {
+      RemoveServerThread("chunkdbthread");
+    }
+  }
+
+  private void ReplaceChunkThreadSystemWithNoOp(ServerSystem deniedSystem) {
+    ServerSystem[] chunkSystems = Server.ChunkThread.serversystems;
+    for (int i = 0; i < chunkSystems.Length; ++i) {
+      if (chunkSystems[i] == deniedSystem) {
+        chunkSystems[i] = new NoOpServerSystem(Server);
+      }
+    }
+  }
+
+  /// <summary>
+  /// Removes threads named <paramref name="threadName"/> from
+  /// <c>Server.Serverthreads</c> and <c>Server.ServerThreadLoops</c>. Called
+  /// only from <see cref="OnBeginInitialization"/>, before
+  /// <see cref="ServerMain.Launch"/> calls <c>serverthread.TryStart()</c> after
+  /// <c>RunGame</c>; every thread in <c>Server.Serverthreads</c> is still
+  /// unstarted at that point, so nothing needs to be stopped or joined.
+  /// </summary>
+  private void RemoveServerThread(string threadName) {
+    Server.Serverthreads.RemoveAll((Thread thread) =>
+                                       thread.Name == threadName);
+    Server.ServerThreadLoops.RemoveAll((ServerThread loop) =>
+                                           loop.ThreadName == threadName);
   }
 
   private void MaybeReplaceServerSystem(string vsPath,
@@ -300,28 +379,42 @@ public class TestServer : IDisposable {
     } else if (serverSystem.GetType() == typeof(ServerSystemLoadConfig)) {
       serverSystem = new FakeServerSystemLoadConfig(Server);
     } else if (serverSystem.GetType().Name == "ServerSystemLoadAndSaveGame") {
-      // ServerSystemLoadAndSaveGame is a VS internal class, which is not
-      // accessible in this context. So the type name was checked isntead.
+      // ServerSystemLoadAndSaveGame is internal in VintagestoryLib, so check
+      // its type name instead of typeof().
       FakeServerSystemLoadAndSaveGame fakeSystem = new(serverSystem);
       serverSystem = fakeSystem;
     }
   }
 
+  /// <summary>
+  /// Backward-compatibility fallbacks for callers using custom
+  /// <see cref="ServerOptions"/> that explicitly exclude
+  /// <see cref="ServerSystemBlockSimulation"/> or <c>ServerSystemCalendar</c>.
+  /// In real Vintage Story (and by default in StoryTest),
+  /// <c>ServerSystemBlockSimulation.OnBeginModsAndConfigReady</c> calls
+  /// <c>OnLoadedNative</c> and <c>ServerSystemCalendar.OnBeginConfiguration</c>
+  /// constructs <c>GameWorldCalendar</c>, so both blocks below are skipped.
+  /// </summary>
   private void OnLoadAssetsDone() {
     ServerCoreAPI api = (ServerCoreAPI)Server.Api;
-    // OnLoadedNative is usually called by ServerSystemBlockSimulation, but this
-    // simplified server does not start that.
-    foreach (Item item in Server.World.Items) {
-      item.OnLoadedNative(api);
-    }
-    foreach (Block block in Server.World.Blocks) {
-      block.OnLoadedNative(api);
+    bool hasBlockSimulation =
+        Systems.Any((ServerSystem s) => s is ServerSystemBlockSimulation);
+    if (!hasBlockSimulation) {
+      foreach (Item item in Server.World.Items) {
+        item?.OnLoadedNative(api);
+      }
+      foreach (Block block in Server.World.Blocks) {
+        block?.OnLoadedNative(api);
+      }
     }
 
-    IAsset sunlight =
-        Server.AssetManager.Get("textures/environment/sunlight.png");
-    GameCalendar calendar = new(sunlight, 0, 1L);
-    Server.GameWorldCalendar = calendar;
+    bool hasCalendar = Systems.Any((ServerSystem s) => s.GetType().Name ==
+                                                       "ServerSystemCalendar");
+    if (!hasCalendar) {
+      IAsset sunlight =
+          Server.AssetManager.Get("textures/environment/sunlight.png");
+      Server.GameWorldCalendar = new GameCalendar(sunlight, 0, 1L);
+    }
   }
 
   /// <summary>
@@ -376,7 +469,9 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
-  /// Keeps running the main thread tasks until a condition is true.
+  /// Keeps draining <c>ServerMain.ProcessMainThreadTasks</c> (normally called
+  /// each tick by <c>ServerMain.ProcessMain</c>) until <paramref name="cond"/>
+  /// becomes true or <paramref name="timeoutMillis"/> elapses.
   /// </summary>
   /// <param name="timeoutMillis">how long to wait</param>
   /// <param name="cond">the condition to check</param>
@@ -395,7 +490,10 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
-  /// Pauses or unpauses the thread that loads and generates chunks.
+  /// Pauses or unpauses <c>ServerMain.chunkThread</c> (<c>chunkdbthread</c>),
+  /// the background <see cref="ServerThread"/> that normally executes
+  /// <c>ServerSystemSupplyChunks</c>, <c>ServerSystemLoadAndSaveGame</c>, and
+  /// <c>ServerSystemUnloadChunks</c>.
   /// </summary>
   /// <param name="pause">true to pause the thread, or false to unpause</param>
   /// <returns>true if the thread was previously paused.</returns>
@@ -417,16 +515,18 @@ public class TestServer : IDisposable {
         "Server is missing the SystemSupplyChunks");
   }
 
+  /// <summary>
+  /// Runs one chunk-loading pass synchronously on the test thread, mirroring
+  /// <c>ChunkServerThread.Process</c> calling
+  /// <c>ServerSystemSupplyChunks.OnSeparateThreadTick</c> followed by
+  /// <c>ServerMain.ProcessMain</c> draining queued <c>OnLoaded</c> callbacks.
+  /// </summary>
   public void LoadChunksInline() {
     bool prev = SetChunkDBThreadPaused(true);
 
     try {
       ServerSystem system = GetServerSystemSupplyChunks();
-      // The supply chunks system processes the chunk loading queues inside
-      // OnSeparateThreadTick.
       system.OnSeparateThreadTick();
-      // The generated chunks may have queued main thread callbacks. Run
-      // them.
       Server.ProcessMainThreadTasks();
     } finally {
       SetChunkDBThreadPaused(prev);
@@ -453,6 +553,13 @@ public class TestServer : IDisposable {
     return GetServerSystem<FakeServerSystemLoadAndSaveGame>();
   }
 
+  /// <summary>
+  /// Runs a full autosave synchronously on the test thread, mirroring
+  /// <see cref="ServerSystemAutoSaveGame.OnServerTick"/> calling
+  /// <c>DoAutoSave</c> followed by <c>ChunkServerThread.Process</c> calling
+  /// <see cref="FakeServerSystemLoadAndSaveGame.OnSeparateThreadTick"/> to
+  /// flush dirty chunks to <see cref="FakeGameDbConnection"/>.
+  /// </summary>
   public void SaveGameInline() {
     bool prev = SetChunkDBThreadPaused(true);
     try {

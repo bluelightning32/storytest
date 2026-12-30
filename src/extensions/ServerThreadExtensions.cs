@@ -7,6 +7,16 @@ namespace Delightful.StoryTest.Extensions;
 
 public static class ServerThreadExtensions {
   extension(ServerThread thread) {
+    public string ThreadName {
+      get {
+        FieldInfo fieldInfo =
+            typeof(ServerThread)
+                .GetField("threadName",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
+        return (string)fieldInfo.GetValue(thread);
+      }
+    }
+
     public bool Paused {
       get {
         FieldInfo fieldInfo =
