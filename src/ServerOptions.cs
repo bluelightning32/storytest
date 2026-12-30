@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -254,6 +255,26 @@ public class ServerOptions {
             "treengenproperties.json"
           ] };
     }
+    return options;
+  }
+
+  /// <summary>
+  /// Tier 5 preset that boots a full in-memory Vintage Story server with
+  /// standard survival world generation (<c>WorldType = "standard"</c>,
+  /// <c>PlayStyle = "surviveandbuild"</c>), all 32 safe core server systems
+  /// (excluding only <see cref="ServerSystemUpnp"/>), all 125 built-in server
+  /// mod systems, all vanilla assets (<see cref="DisallowByDefault"/> =
+  /// false), and <c>Lang.Load</c> localization. Uses <paramref name="seed"/>
+  /// so generated terrain is deterministic across runs.
+  /// </summary>
+  /// <param name="seed">Deterministic integer world generation seed.</param>
+  public static ServerOptions StandardWorld(int seed) {
+    ServerOptions options = SuperflatWorld(true);
+    options.ServerArgs = new StartServerArgs {
+      PlayStyle = "surviveandbuild",
+      PlayStyleLangCode = "preset-surviveandbuild", WorldType = "standard",
+      Seed = seed.ToString(CultureInfo.InvariantCulture)
+    };
     return options;
   }
 

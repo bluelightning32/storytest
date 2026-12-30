@@ -109,6 +109,38 @@ public class ServerTiersTest {
     AssertSuperflatWorldSystemsAndTerrain(server, "SuperflatWorld(false)");
   }
 
+  [TestMethod]
+  public void StandardWorldTierGeneratesSeededTerrainAtOrAboveSeaLevel() {
+    const int seed = 12345;
+    const int expectedRainHeight = 119;
+    using TestServer server = new(ServerOptions.StandardWorld(seed));
+
+    Assert.IsEmpty(server.Logger.Errors,
+                   "StandardWorld logged errors:\n" +
+                       server.Logger.FormatCapturedLogs());
+    Assert.IsEmpty(server.Logger.Warnings,
+                   "StandardWorld logged warnings:\n" +
+                       string.Join("\n", server.Logger.Warnings));
+    Assert.AreEqual(seed, server.Server.Seed);
+    Assert.AreEqual("standard", server.Api.WorldManager.SaveGame.WorldType);
+    Assert.IsGreaterThan(0, server.World.SeaLevel);
+
+    BlockPos spawnPos = server.World.DefaultSpawnPosition.AsBlockPos;
+    int chunkX = spawnPos.X / GlobalConstants.ChunkSize;
+    int chunkZ = spawnPos.Z / GlobalConstants.ChunkSize;
+    IMapChunk mapChunk = server.World.BlockAccessor.GetMapChunk(chunkX, chunkZ);
+    Assert.IsNotNull(mapChunk);
+
+    int localX = spawnPos.X % GlobalConstants.ChunkSize;
+    int localZ = spawnPos.Z % GlobalConstants.ChunkSize;
+    int rainHeight =
+        mapChunk.RainHeightMap[(localZ * GlobalConstants.ChunkSize) + localX];
+    Assert.IsGreaterThanOrEqualTo(server.World.SeaLevel, rainHeight);
+    Assert.AreEqual(expectedRainHeight, rainHeight);
+    Assert.AreEqual(rainHeight,
+                    server.World.BlockAccessor.GetRainMapHeightAt(spawnPos));
+  }
+
   private static void AssertSuperflatWorldSystemsAndTerrain(TestServer server,
                                                             string tierLabel) {
     Assert.IsEmpty(server.Logger.Errors,
