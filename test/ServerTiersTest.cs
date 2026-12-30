@@ -1,6 +1,9 @@
 using Delightful.StoryTest.Extensions;
 
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
 using Vintagestory.Essentials;
 using Vintagestory.GameContent;
 using Vintagestory.Server;
@@ -52,8 +55,8 @@ public class ServerTiersTest {
   }
 
   [TestMethod]
-  public void WithWorldTierEnablesSafeSystemsWithZeroErrors() {
-    ServerOptions options = ServerOptions.WithWorld();
+  public void EmptyWorldTierEnablesSafeSystemsWithZeroErrors() {
+    ServerOptions options = ServerOptions.EmptyWorld();
     Assert.AreSequenceEqual(new ServerOptions().DenyModSystems,
                             options.DenyModSystems);
     options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
@@ -66,7 +69,122 @@ public class ServerTiersTest {
     Assert.Contains(s => s is FakeServerSystemLoadConfig, server.Systems);
     Assert.Contains(t => t.Name == "Relight", server.Server.Serverthreads);
     Assert.IsEmpty(server.Logger.Errors,
-                   "WithWorld logged errors:\n" +
+                   "EmptyWorld logged errors:\n" +
                        string.Join("\n", server.Logger.Errors));
+  }
+
+  [TestMethod]
+  public void SuperflatWorldUnfilteredTierBootsWithZeroErrorsAndSuperflat() {
+    ServerOptions options = ServerOptions.SuperflatWorld(true);
+
+    using TestServer server = new(options);
+
+    // Verify full vanilla content, recipes, deposits, and localization loaded.
+    // ServerConfig.ServerLanguage defaults to "en" independently of OS locale,
+    // so the English translation assertion is stable across machines.
+    Assert.IsGreaterThan(10000,
+                         server.World.Blocks.Count(b => b?.Code != null));
+    Assert.IsGreaterThan(4000, server.World.Items.Count(i => i?.Code != null));
+    Assert.IsGreaterThan(500, server.World.EntityTypes.Count);
+    Assert.IsGreaterThan(500, server.World.GridRecipes.Count);
+    Assert.AreEqual("en", Lang.CurrentLocale);
+    Assert.AreEqual("Granite rock", Lang.Get("block-rock-granite"));
+
+    AssertSuperflatWorldSystemsAndTerrain(server, "SuperflatWorld(true)");
+  }
+
+  [TestMethod]
+  public void SuperflatWorldFilteredTierGeneratesTerrainWithAllSubsystems() {
+    ServerOptions options = ServerOptions.SuperflatWorld(false);
+
+    using TestServer server = new(options);
+
+    // Vanilla assets remain filtered; LoadLang is false (TestServer's
+    // Lang.PreLoad already loads game/lang/en.json, while LoadLang reloads
+    // mod/asset-manager lang files via Lang.Load).
+    Assert.IsFalse(options.LoadLang);
+    Assert.IsLessThan(1000, server.World.Blocks.Count(b => b?.Code != null));
+    Assert.IsLessThan(1500, server.World.Items.Count(i => i?.Code != null));
+
+    AssertSuperflatWorldSystemsAndTerrain(server, "SuperflatWorld(false)");
+  }
+
+  private static void AssertSuperflatWorldSystemsAndTerrain(TestServer server,
+                                                            string tierLabel) {
+    Assert.IsEmpty(server.Logger.Errors,
+                   $"{tierLabel} logged errors:\n" +
+                       server.Logger.FormatCapturedLogs());
+    Assert.IsEmpty(server.Logger.Warnings,
+                   $"{tierLabel} logged warnings:\n" +
+                       string.Join("\n", server.Logger.Warnings));
+
+    // All 32 safe core ServerSystems plus 2 async ModSystem threads.
+    Assert.HasCount(34, server.Systems);
+    Assert.DoesNotContain(s => s is ServerSystemUpnp, server.Systems);
+
+    // All 125 built-in ModSystems load (VSEssentials, VSSurvivalMod, and
+    // VSCreativeMod).
+    Assert.HasCount(125, server.Api.ModLoader.Systems);
+    Assert.IsTrue(server.Api.ModLoader.IsModSystemEnabled(
+        "Vintagestory.ServerMods.WorldEdit.WorldEdit"));
+    Assert.IsTrue(server.Api.ModLoader.IsModSystemEnabled(
+        "Vintagestory.ServerMods.GenBlockLayersFlat"));
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenTerra>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenMaps>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenBlockLayers>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenDeposits>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenDungeons>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<GenStoryStructures>());
+    Assert.IsNotNull(server.Api.ModLoader.GetModSystem<WgenCommands>());
+    Assert.IsNotNull(
+        server.Api.ModLoader.GetModSystem<ModSystemDevastationEffects>());
+
+    // Verify generated spawn terrain has claystone at y=0, bare dirt at y=1,
+    // grass-covered soil at y=2, and air at y=3 across multiple positions.
+    BlockPos spawnPos = server.World.DefaultSpawnPosition.AsBlockPos;
+    AssertSuperflatLayersAt(server, spawnPos.X, spawnPos.Z);
+    AssertSuperflatLayersAt(server, spawnPos.X + 7, spawnPos.Z - 4);
+
+    // Chunk column (0, 0) is well outside the initial 7x7 spawn chunk patch;
+    // confirm it is unloaded first so this proves post-spawn worldgen runs.
+    server.SetChunkDBThreadPaused(true);
+    Assert.IsNull(server.World.BlockAccessor.GetMapChunk(0, 0));
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+    AssertSuperflatLayersAt(server, 1, 1);
+    AssertSuperflatLayersAt(server, 15, 20);
+
+    server.StepTicks(10, 100);
+    Assert.IsEmpty(server.Logger.Errors,
+                   $"{tierLabel} ticks logged errors:\n" +
+                       server.Logger.FormatCapturedLogs());
+    Assert.IsEmpty(server.Logger.Warnings,
+                   $"{tierLabel} ticks logged warnings:\n" +
+                       string.Join("\n", server.Logger.Warnings));
+  }
+
+  private static void AssertSuperflatLayersAt(TestServer server, int x, int z) {
+    Block layer0 = server.World.BlockAccessor.GetBlock(new BlockPos(x, 0, z));
+    Block layer1 = server.World.BlockAccessor.GetBlock(new BlockPos(x, 1, z));
+    Block layer2 = server.World.BlockAccessor.GetBlock(new BlockPos(x, 2, z));
+    Block layer3 = server.World.BlockAccessor.GetBlock(new BlockPos(x, 3, z));
+
+    Assert.AreEqual(new AssetLocation("game:rock-claystone"), layer0.Code);
+    Assert.AreEqual(new AssetLocation("game:soil-medium-none"), layer1.Code);
+    Assert.AreEqual(new AssetLocation("game:soil-medium-normal"), layer2.Code);
+    Assert.AreEqual("normal", layer2.Variant["grasscoverage"]);
+    Assert.AreEqual(EnumDrawType.TopSoil, layer2.DrawType);
+    Assert.AreEqual(0, layer3.Id);
+
+    IMapChunk mapChunk = server.World.BlockAccessor.GetMapChunk(
+        x / GlobalConstants.ChunkSize, z / GlobalConstants.ChunkSize);
+    Assert.IsNotNull(mapChunk);
+    int localX = x % GlobalConstants.ChunkSize;
+    int localZ = z % GlobalConstants.ChunkSize;
+    Assert.AreEqual(
+        2,
+        mapChunk.RainHeightMap[(localZ * GlobalConstants.ChunkSize) + localX]);
+    Assert.AreEqual(2, server.World.BlockAccessor.GetRainMapHeightAt(
+                           new BlockPos(x, 0, z)));
   }
 }

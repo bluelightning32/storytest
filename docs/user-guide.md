@@ -8,7 +8,7 @@ This guide explains how to add StoryTest to a Vintage Story mod project and writ
 
 Testing Vintage Story mod code against hand-written mocks breaks easily whenever the game changes asset formats, variant expansion, or chunk storage. Starting a full Vintage Story server for every unit test is just as impractical. Booting every base-game block, item, recipe, and worldgen asset takes six to twelve seconds and touches real save files on disk.
 
-StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the features each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, an assets-only `TestServer` boots in ~135 ms and an in-memory world server boots in ~221 ms.
+StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the features each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, filtered test servers boot in a fraction of a second (see Section 3 for per-tier speeds).
 
 ---
 
@@ -136,9 +136,9 @@ public class MyModTests {
 
   [TestMethod]
   public void PlacesVanillaBlockInInMemoryWorld() {
-    // Tier 2 (WithWorld) enables chunks and world APIs; allowlist only the
+    // Tier 2 (EmptyWorld) enables chunks and world APIs; allowlist only the
     // vanilla JSON file needed by this test.
-    ServerOptions options = ServerOptions.WithWorld();
+    ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json"];
     using TestServer server = new(options);
 
@@ -169,14 +169,18 @@ Starting Vintage Story features a test never uses slows down the test suite with
 | Tier | How to Start | Warm Speed (Cold First Run) | What Is Available | Best For |
 | --- | --- | --- | --- | --- |
 | **0 — JSON & asset paths only** | `new ServerOptions().ValidateJsonFiles()` or `ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders plus built-in JSON syntax validation (without starting Vintage Story) | [Validating mod JSON syntax](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=ValidateJsonFilesAcceptsValidJsonAndRejectsSyntaxErrors) and [discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout). |
-| **1 — Assets & mod systems** | `ServerOptions.AssetsOnly()` | ~135 ms (~805 ms cold) | Mod code (`ModSystem`s), all mod assets, allowlisted base-game assets, resolved drops and recipes, calendar, zero background threads | Verifying `ModSystem` startup and custom items (like `LoadsModSystemAndCustomItem` above), [block drops and properties](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=AssetsOnlyTierBootsCleanlyWithZeroThreadsAndZeroErrors), and [filtered vanilla items](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered). |
-| **2 — In-memory world** | `ServerOptions.WithWorld()` | ~221 ms (~963 ms cold) | Tier 1 plus an in-memory world, chunk loading/saving, chat commands, entities, physics, inventories, and runtime world systems | [Block placement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [chunk save/reload persistence](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk). |
+| **1 — Assets & mod systems** | `ServerOptions.AssetsOnly()` | ~0.1 s (~0.7 s cold) | Mod code (`ModSystem`s), all mod assets, allowlisted base-game assets, resolved drops and recipes, calendar, zero background threads | Verifying `ModSystem` startup and custom items (like `LoadsModSystemAndCustomItem` above), [block drops and properties](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=AssetsOnlyTierBootsCleanlyWithZeroThreadsAndZeroErrors), and [filtered vanilla items](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered). |
+| **2 — Empty in-memory world** | `ServerOptions.EmptyWorld()` | ~0.15 s (~0.9 s cold) | Tier 1 plus an in-memory world, chunk loading/saving, chat commands, entities, physics, inventories, and runtime world systems | [Block placement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt) and [chunk save/reload persistence](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk). |
+| **3 — Filtered superflat world** | `ServerOptions.SuperflatWorld(false)` | ~0.6–0.7 s (~2.0 s cold) | Tier 2 plus all 125 built-in `ModSystem`s (including `VSCreativeMod` and worldgen systems) with minimal allowlisted block, item, and worldgen files generating real creative superflat ground | [Superflat terrain tests](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=SuperflatWorldFilteredTierGeneratesTerrainWithAllSubsystems) needing claystone, soil, and grass layers or all built-in subsystems without loading all vanilla assets. |
+| **4 — Unfiltered superflat world** | `ServerOptions.SuperflatWorld(true)` | ~6 s (~12 s cold) | Everything in Tier 3 plus all base-game blocks, items, entities, recipes, creative superflat terrain, and asset-manager `Lang.Load` localization | [Full-vanilla superflat tests](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=SuperflatWorldUnfilteredTierBootsWithZeroErrorsAndSuperflat) needing unmodified crafting graphs, mod/patched localization files, or creative superflat grass layers without allowlists. |
+
+For full launch/teardown benchmark ranges and methodology, see [architecture.md](architecture.md#measured-cold-vs-warm-startup-timings).
 
 ### Sharing vs. Isolating `TestServer` Instances
 
 Tests can either create a fresh `TestServer` per test or share one `TestServer` across a test class or assembly. Always dispose every `TestServer` when finished so StoryTest shuts down background threads cleanly and deletes its temporary data folder.
 
-- **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`. After the first test warms up .NET, each fresh Tier 1 or Tier 2 server takes roughly 0.14–0.22 seconds.
+- **Per-test `TestServer` (full isolation)**: Creating a `TestServer` inside a `using` statement gives each test a clean world, fresh mod state, and its own `ServerOptions`. After the first test warms up .NET, each fresh Tier 1 or Tier 2 server takes only a fraction of a second (see the tier table above).
 - **Shared `TestServer` (amortized startup)**: Creating one `TestServer` in MSTest's `[AssemblyInitialize]` (or `[ClassInitialize]`) and calling `Dispose()` in `[AssemblyCleanup]` (or `[ClassCleanup]`) pays startup once across the entire suite. That works well for read-only tests and even for tests that modify world chunks (as Haven does), provided each test uses separate coordinates or resets modified chunks.
 
 **Per-test isolated server (disposed by `using`):**
@@ -185,7 +189,7 @@ Tests can either create a fresh `TestServer` per test or share one `TestServer` 
 [TestMethod]
 public void IsolatedWorldTest() {
   // Each test can choose its own tier and vanilla asset allowlists.
-  ServerOptions options = ServerOptions.WithWorld();
+  ServerOptions options = ServerOptions.EmptyWorld();
   options.AllowedBlockFiles = ["rock.json"];
 
   // 'using' calls Dispose() automatically when the test exits.
@@ -209,7 +213,7 @@ public class SharedServerFixture {
   [AssemblyInitialize]
   public static void Init(TestContext _) {
     // Boot once for the entire test assembly with all needed vanilla files.
-    ServerOptions options = ServerOptions.WithWorld();
+    ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json", "fence-free.json"];
     options.AllowedItemFiles = ["fruit.json"];
     Server = new TestServer(options);
@@ -245,7 +249,7 @@ Vintage Story stores several process-wide static fields inside its server engine
   - **Shared background thread pool (`TyronThreadPool`)**: Disposing one server clears `TyronThreadPool.Inst`'s shared running-task tracking while another server's background tasks may still be running.
   - **Shared language table (`Lang`)**: Startup mutates Vintage Story's non-thread-safe `Lang.AvailableLanguages` dictionary, and mixing different locale settings across concurrent tests overwrites global translations.
   - **Shared base directory (`AppDomain.CurrentDomain.BaseDirectory`)**: Server startup temporarily redirects the process base directory to `VINTAGE_STORY` while discovering mods, racing with other threads launching servers or reading `AppDomain.CurrentDomain.BaseDirectory`.
-- **Overlapping servers with different mods, class-registering `ModSystem`s, or language settings**: Each new `TestServer` replaces Vintage Story's global class registry and `Lang` table with what that server loaded. If a second server omits a mod or `ModSystem` that registers block, item, block-entity, or entity classes (or changes language loading), it overwrites and shrinks or alters those globals for the first server.
+- **Overlapping servers with different mods, class-registering `ModSystem`s, or language settings**: Each new `TestServer` replaces Vintage Story's global class registry and `Lang` table with what that server loaded. If a second server omits a mod or `ModSystem` that registers block, item, block-entity, or entity classes (or changes language loading), it overwrites and shrinks or alters those globals for the first server. In particular, do not overlap `SuperflatWorld(false)` or `SuperflatWorld(true)` with `AssetsOnly()` or `EmptyWorld()` (or `SuperflatWorld(true)` with `SuperflatWorld(false)`)—Tiers 3 and 4 load `VSCreativeMod` and Tier 4 reloads `Lang` files via `Lang.Load`, whereas Tiers 1 and 2 do not.
 - **Continuing active work on a surviving server after disposing an overlapping server on the same thread**: Even on a single thread, disposing the first server still clears Vintage Story's global class registry and resets `TyronThreadPool.Inst` (even though StoryTest keeps the shared `GamePaths.DataPath` folder alive and restores the logger for the surviving server). Always follow the create → use → dispose order above rather than doing world or registry work after disposing another server.
 
 To speed up a large test suite safely, either share one `TestServer` across compatible tests using `[ClassInitialize]` / `[AssemblyInitialize]` (above) or split tests into 2–4 separate test `.csproj` projects in your solution so `dotnet test` runs each assembly in its own OS process in parallel.
@@ -260,13 +264,15 @@ Every tier corresponds to a helper on [ServerOptions](../src/ServerOptions.cs):
 | --- | --- | --- |
 | **Tier 0** | `new ServerOptions().ValidateJsonFiles()` or `FindJsonErrors()` | Validates JSON syntax without creating a `TestServer`. |
 | **Tier 1** | `new TestServer(ServerOptions.AssetsOnly())` | Loads mod code, assets, and recipes with zero background threads. |
-| **Tier 2** | `new TestServer(ServerOptions.WithWorld())` | Adds an in-memory world, chunks, commands, entities, and lighting. |
+| **Tier 2** | `new TestServer(ServerOptions.EmptyWorld())` | Adds an in-memory world, chunks, commands, entities, and lighting. |
+| **Tier 3** | `new TestServer(ServerOptions.SuperflatWorld(false))` | Adds `VSCreativeMod`, all built-in worldgen `ModSystem`s, and minimal allowlisted files for real superflat ground. |
+| **Tier 4** | `new TestServer(ServerOptions.SuperflatWorld(true))` | Loads all base-game assets, worldgen systems, superflat layers, and asset-manager `Lang.Load` files. |
 
-Calling `new TestServer()` with no arguments uses `new ServerOptions()`, which is equivalent to **Tier 2** (`ServerOptions.WithWorld()`).
+Calling `new TestServer()` with no arguments uses `new ServerOptions()`, which is equivalent to **Tier 2** (`ServerOptions.EmptyWorld()`).
 
 ### Allowlisting Base-Game Assets
 
-In Tiers 1 and 2 (`DisallowByDefault = true`), every asset from your mod loads automatically. Base-game survival assets load only when their base filename (without folder path) appears on `ServerOptions`. Two base-game categories—`AssetCategory.worldproperties` and `AssetCategory.config`—always load automatically because block variants and vanilla systems depend on them.
+In Tiers 1–3 (`DisallowByDefault = true`), every asset from your mod loads automatically. Base-game survival assets load only when their base filename (without folder path) appears on `ServerOptions`. Two base-game categories—`AssetCategory.worldproperties` and `AssetCategory.config`—always load automatically because block variants and vanilla systems depend on them.
 
 To find which filenames to allowlist, locate the asset's JSON file inside `$(VINTAGE_STORY)/assets/survival/` and match its top-level folder to the corresponding `ServerOptions` property:
 
@@ -289,14 +295,18 @@ options.OtherAllowedAssetFiles[AssetCategory.recipes] = ["meatystew.json"];
 using TestServer server = new(options);
 ```
 
-Keep allowlists narrow when startup speed matters. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items or systems at startup. For example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded.
+On `ServerOptions.SuperflatWorld(false)`, add extra vanilla files with `.Add(...)` or `.UnionWith(...)` on `options.AllowedBlockFiles`, `options.AllowedItemFiles`, and `options.OtherAllowedAssetFiles[AssetCategory.worldgen]` rather than replacing those pre-populated collections.
+
+Keep allowlists narrow when startup speed matters, or switch to `ServerOptions.SuperflatWorld(true)` when a test needs broad vanilla content. Avoid mixing unfiltered vanilla blocks with a narrow item allowlist, because vanilla blocks often resolve companion items or systems at startup. For example, `BlockCheeseCurdsBundle` throws when its cheese item is excluded, and `BlockSoil` (`soil.json`) requires `GenBlockLayers`.
 
 ### Filtering Vanilla `ModSystem`s
 
-Each preset configures which built-in `VSEssentials` and `VSSurvivalMod` `ModSystem`s load:
+Each preset configures which built-in `VSEssentials`, `VSSurvivalMod`, and `VSCreativeMod` `ModSystem`s load:
 
 - `ServerOptions.AssetsOnly()` runs 91 core content, recipe, and gameplay `ModSystem`s while excluding worldgen, weather, map, and background-thread systems (`PathfindingAsync`, `LeafBlockDecay`, `WorldMapManager`, `WeatherSystemServer`, and `ModStdWorldGen` subclasses).
-- `ServerOptions.WithWorld()` runs 99 runtime `ModSystem`s (adding `RoomRegistry`, `PathfindSystem`, `PathfindingAsync`, `POIRegistry`, `EntityPartitioning`, `WeatherSystemServer`, `WorldMapManager`, `ModSystemBlockReinforcement`, `MechanicalPowerMod`, and more) while excluding standard-terrain worldgen (`ModStdWorldGen`, `GenMaps`, `GenLightSurvival`) that expects unfiltered `worldgen/*.json` files.
+- `ServerOptions.EmptyWorld()` runs 99 runtime `ModSystem`s (adding `RoomRegistry`, `PathfindSystem`, `PathfindingAsync`, `POIRegistry`, `EntityPartitioning`, `WeatherSystemServer`, `WorldMapManager`, `ModSystemBlockReinforcement`, `MechanicalPowerMod`, and more) while excluding standard-terrain worldgen (`ModStdWorldGen`, `GenMaps`, `GenLightSurvival`) that expects unfiltered `worldgen/*.json` files.
+- `ServerOptions.SuperflatWorld(false)` runs all 125 built-in server `ModSystem`s (including standard worldgen and `VSCreativeMod`'s superflat layers) on minimal allowlisted block, item, and worldgen files.
+- `ServerOptions.SuperflatWorld(true)` enables all 125 built-in server `ModSystem`s alongside all vanilla assets and `Lang.Load` localization.
 
 Tests can override individual `ModSystem` types on any preset using `AllowModSystems` and `DenyModSystems` (matched by inheritance; `AllowModSystems` takes precedence over `DenyModSystems`). Maintainers needing lower-level engine subsystem filtering can consult [architecture.md](architecture.md).
 
@@ -370,7 +380,7 @@ public class MyModTests {
 Normally, Vintage Story loads and saves chunks asynchronously on a background thread. Inside a unit test, waiting on background work causes timing races or flaky sleeps. StoryTest lets tests pause that background chunk worker and run pending chunk loads and saves immediately on the test thread:
 
 ```csharp
-ServerOptions options = ServerOptions.WithWorld();
+ServerOptions options = ServerOptions.EmptyWorld();
 options.AllowedBlockFiles = ["rock.json"];
 using TestServer server = new(options);
 
@@ -416,7 +426,7 @@ A live Vintage Story server targets roughly 30 ticks per second (about 33.3 ms p
 Pass a larger `stepMillis` (such as 100–250 ms) to advance AI cooldowns or long timers in fewer ticks. Pass a smaller value (such as 33 ms) when a test needs finer movement steps:
 
 ```csharp
-ServerOptions options = ServerOptions.WithWorld();
+ServerOptions options = ServerOptions.EmptyWorld();
 using TestServer server = new(options);
 
 // Advance simulated server time by 10 ticks of 100 ms (1 simulated second)
@@ -590,16 +600,18 @@ Check your test project's build output directory on disk (for example, `MyMod.Te
 ### Base-Game Block or Item Is `null`, or a Vanilla Block Fails at Startup
 
 - **Symptom**: `server.World.GetBlock(new AssetLocation("game:..."))` or `GetItem(...)` returns `null`, or a vanilla block logs a missing-item error during startup.
-- **Cause**: Tiers 1 and 2 exclude base-game survival assets unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items (such as `BlockCheeseCurdsBundle` expecting its cheese item).
+- **Cause**: Tiers 1–3 exclude base-game survival assets unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items or systems (such as `BlockCheeseCurdsBundle` expecting its cheese item, or `BlockSoil` in `soil.json` requiring `GenBlockLayers`).
 
 For example, `game:rock-granite` is defined in `$(VINTAGE_STORY)/assets/survival/blocktypes/stone/rock.json`, and its drop `game:stone-granite` is defined in `$(VINTAGE_STORY)/assets/survival/itemtypes/resource/stone.json`:
 
 ```csharp
-ServerOptions options = ServerOptions.WithWorld();
+ServerOptions options = ServerOptions.EmptyWorld();
 options.AllowedBlockFiles = ["rock.json"];
 options.AllowedItemFiles = ["stone.json"];
 using TestServer server = new(options);
 ```
+
+If a test depends on many base-game files, switch to `ServerOptions.SuperflatWorld(true)` to load every vanilla asset together.
 
 ### `dotnet test` Fails With a Microsoft.Testing.Platform Error on .NET 10
 

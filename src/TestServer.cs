@@ -404,7 +404,8 @@ public class TestServer : IDisposable {
     } else if (serverSystem.GetType().Name == "ServerSystemLoadAndSaveGame") {
       // ServerSystemLoadAndSaveGame is internal in VintagestoryLib, so check
       // its type name instead of typeof().
-      FakeServerSystemLoadAndSaveGame fakeSystem = new(serverSystem);
+      FakeServerSystemLoadAndSaveGame fakeSystem =
+          new(serverSystem, !Options.LoadCreativeMod);
       serverSystem = fakeSystem;
     }
   }

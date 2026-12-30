@@ -6,6 +6,7 @@ using System.Reflection;
 using Mono.Cecil;
 
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.GameContent;
@@ -26,11 +27,11 @@ namespace Delightful.StoryTest;
 ///
 /// <para>Redirects <c>APP_CONTEXT_BASE_DIRECTORY</c> to
 /// <c>$(VINTAGE_STORY)</c> while constructing <see cref="ModLoader"/>,
-/// explicitly loads <c>VSEssentials</c> and <c>VSSurvivalMod</c> without
-/// double-loading copied DLLs, wraps vanilla origins in
-/// <see cref="FilterOrigin"/>, filters <see cref="ModSystem"/>s according to
-/// <see cref="ServerOptions"/>, skips <c>Lang.Load</c> so translation keys echo
-/// as fallback, skips offline ModDB HTTP safety-list fetches during
+/// explicitly loads built-in Vintage Story mods (including optional
+/// <c>VSCreativeMod</c>) without double-loading copied DLLs, wraps vanilla
+/// origins in <see cref="FilterOrigin"/>, filters <see cref="ModSystem"/>s
+/// according to <see cref="ServerOptions"/>, optionally runs <c>Lang.Load</c>,
+/// skips offline ModDB HTTP safety-list fetches during
 /// <see cref="OnBeginConfiguration"/>, and omits <c>BaseDirectory/..</c> when
 /// <c>modinfo.json</c> is absent.</para>
 /// </summary>
@@ -129,10 +130,14 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
         "modLoader", BindingFlags.Instance | BindingFlags.NonPublic);
     modLoaderField.SetValue(_server.Api, Loader);
 
-    Assembly[] builtinAssemblies = [
+    List<Assembly> builtinAssemblies = [
       typeof(Vintagestory.ServerMods.Core).Assembly,
       typeof(SurvivalCoreSystem).Assembly
     ];
+    if (_options.LoadCreativeMod) {
+      string creativeDll = Path.Combine(_vsPath, "Mods", "VSCreativeMod.dll");
+      builtinAssemblies.Add(Assembly.LoadFrom(creativeDll));
+    }
 
     MethodInfo loadModInfoFromModInfoAttribute =
         typeof(ModContainer)
@@ -185,6 +190,14 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     }
     _server.AssetManager.AddExternalAssets(_server.Api.Logger, Loader);
 
+    if (_options.LoadLang) {
+      foreach (KeyValuePair<string, ITranslationService> language in Lang
+                   .AvailableLanguages) {
+        language.Value.Invalidate();
+      }
+      Lang.Load(ServerMain.Logger, _server.AssetManager,
+                _server.Config.ServerLanguage);
+    }
     Loader.RunModPhase(ModRunPhase.Start);
 
     Loader.RunModPhase(ModRunPhase.AssetsLoaded);

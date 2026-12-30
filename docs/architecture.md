@@ -105,13 +105,13 @@ Each fake class documents its full specification in XML doc comments so details 
 
 | Fake Class | Real Vintage Story Type Replaced | Required By Tier | Pattern |
 | --- | --- | --- | --- |
-| [FakeServerSystemHeartbeat](../src/FakeServerSystemHeartbeat.cs) | `ServerSystemHeartbeat` | Required in Tiers 1–2 | Direct subclassing |
-| [FakeServerSystemLoadConfig](../src/FakeServerSystemLoadConfig.cs) | `ServerSystemLoadConfig` | Required in Tiers 1–2 | Direct subclassing |
-| [FakeServerSystemModHandler](../src/FakeServerSystemModHandler.cs) | `ServerSystemModHandler` | Required in Tiers 1–2 | Direct subclassing |
-| [FakeServerSystemLoadAndSaveGame](../src/FakeServerSystemLoadAndSaveGame.cs) | `ServerSystemLoadAndSaveGame` (`internal`) | Required in Tiers 1–2 | Delegation wrapping |
-| [FakeGameDbConnection](../src/FakeGameDbConnection.cs) | `SQLiteDbConnectionv2` (`IGameDbConnection`) | Required in Tiers 1–2 (via `FakeServerSystemLoadAndSaveGame`) | Interface implementation |
-| [FilterOrigin](../src/FilterOrigin.cs) | `IAssetOrigin` (vanilla `CustomModOrigins`) | Required when `DisallowByDefault` is `true` (Tiers 1–2) | Interface decoration |
-| [NoOpServerSystem](../src/NoOpServerSystem.cs) | Disallowed `ServerSystem` slots in `Systems` and `ChunkServerThread.serversystems` | Required in Tiers 1–2 (replaces denied systems: 21 in Tier 1; `ServerSystemUpnp` in Tier 2) | Initialization-loop replacement |
+| [FakeServerSystemHeartbeat](../src/FakeServerSystemHeartbeat.cs) | `ServerSystemHeartbeat` | Required in Tiers 1–4 | Direct subclassing |
+| [FakeServerSystemLoadConfig](../src/FakeServerSystemLoadConfig.cs) | `ServerSystemLoadConfig` | Required in Tiers 1–4 | Direct subclassing |
+| [FakeServerSystemModHandler](../src/FakeServerSystemModHandler.cs) | `ServerSystemModHandler` | Required in Tiers 1–4 | Direct subclassing |
+| [FakeServerSystemLoadAndSaveGame](../src/FakeServerSystemLoadAndSaveGame.cs) | `ServerSystemLoadAndSaveGame` (`internal`) | Required in Tiers 1–4 | Delegation wrapping |
+| [FakeGameDbConnection](../src/FakeGameDbConnection.cs) | `SQLiteDbConnectionv2` (`IGameDbConnection`) | Required in Tiers 1–4 (via `FakeServerSystemLoadAndSaveGame`) | Interface implementation |
+| [FilterOrigin](../src/FilterOrigin.cs) | `IAssetOrigin` (vanilla `CustomModOrigins`) | Required in Tiers 1–3 (filters vanilla assets); pass-through in Tier 4 (`DisallowByDefault = false`) | Interface decoration |
+| [NoOpServerSystem](../src/NoOpServerSystem.cs) | Disallowed `ServerSystem` slots in `Systems` and `ChunkServerThread.serversystems` | Required in Tiers 1–4 (replaces denied systems: 21 in Tier 1; `ServerSystemUpnp` in Tiers 2–4) | Initialization-loop replacement |
 
 ---
 
@@ -122,26 +122,28 @@ Each fake class documents its full specification in XML doc comments so details 
 `AssetManager` layers assets from three distinct origins during `LoadAssets`:
 
 1. **`GameOrigin` (`$(VINTAGE_STORY)/assets/game/`)**: ~525 core assets (`shapes/block/basic/cube.json`, `textures/unknown.png`, `textures/environment/sunlight.png`, base configs, and `entities/humanoid/player.json`).
-2. **`CustomModOrigins` (`$(VINTAGE_STORY)/assets/survival/`)**: ~20,000 vanilla content files (~14,091 blocks, ~4,469 items, 820 entities, 1,152 grid recipes, plus shapes, textures, and worldgen configs).
+2. **`CustomModOrigins` (`$(VINTAGE_STORY)/assets/survival/`, plus `$(VINTAGE_STORY)/assets/creative/` when `LoadCreativeMod` is `true`)**: ~20,000 vanilla content files (~14,091 blocks, ~4,469 items, 820 entities, 1,152 grid recipes, plus shapes, textures, and worldgen configs).
 3. **`CustomAppOrigins`**: Unpacked mod directories discovered by `ServerOptions.ResolvePaths()`.
 
 ### How StoryTest Keeps Startup Fast
 
 StoryTest leaves `GameOrigin` and `CustomAppOrigins` unfiltered so core engine files and every asset belonging to the mod under test always load. Vanilla `CustomModOrigins` are wrapped in `FilterOrigin`, which leaves `worldproperties` and `config` open and filters all other categories against `ServerOptions` allowlists when `DisallowByDefault` is `true`.
 
-Two design choices account for StoryTest's steady-state warm boot speed (~135–221 ms vs. ~350–550 ms in earlier prototypes):
+Two design choices account for StoryTest's fast warm boot speed compared to earlier prototypes (~350–550 ms):
 
 - **Empty-allowlist short-circuiting**: When a category's allowlist is empty, `FilterOrigin` returns an empty list immediately instead of scanning ~20,000 disallowed survival files. That cuts `AssetManager.AddExternalAssets` from ~273 ms to ~5 ms.
 - **Leak-free thread teardown**: Stopping and joining `Serverthreads` on disposal prevents a 9-thread-per-server leak. Without that fix, process thread counts grew from 42 to 124 and warm startup degraded past 2,000 ms across repeated runs.
 
 ### Measured Cold vs. Warm Startup Timings
 
-A **cold launch** is the first `TestServer` in a fresh .NET process, paying one-time Just-In-Time (JIT) compilation, assembly loading, and static initialization overhead. Subsequent **warm launches** in the same process run 4–6× faster.
+A **cold launch** is the first `TestServer` in a fresh .NET process, paying one-time Just-In-Time (JIT) compilation, assembly loading, and static initialization overhead. Subsequent **warm launches** in the same process run roughly 3–8× faster in filtered tiers (and ~2× faster in Tier 4, where parsing 14,091 blocks and 4,469 items dominates CPU time). Warm averages below come from 6 interleaved rounds for Tiers 1–3 and 3 rounds for Tier 4 after 1 warmup on the same Linux workstation against Vintage Story v1.22.7; the upper bound reflects early warm runs before .NET tiered JIT recompilation settles.
 
 | Preset | Cold First Launch | Warm Launch Avg (Range) | Warm Teardown | Core `ServerSystem`s (+ Async) | Background Threads | Active Vanilla `ModSystem`s |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ServerOptions.AssetsOnly()` (Tier 1) | ~805 ms | **135 ms** (116–154 ms) | ~42 ms | 12 (+ 0 async) | 0 | 91 (`VSEssentials` 23, `VSSurvivalMod` 68) |
-| `ServerOptions.WithWorld()` (Tier 2) | ~963 ms | **221 ms** (205–244 ms) | ~34 ms | 32 (+ 2 async = 34) | 7 | 99 (`VSEssentials` 28, `VSSurvivalMod` 71) |
+| `ServerOptions.AssetsOnly()` (Tier 1) | ~740 ms | **~90 ms** (66–130 ms) | ~42 ms | 12 (+ 0 async) | 0 | 91 (`VSEssentials` 23, `VSSurvivalMod` 68) |
+| `ServerOptions.EmptyWorld()` (Tier 2) | ~920 ms | **~160 ms** (98–230 ms) | ~36 ms | 32 (+ 2 async = 34) | 7 | 99 (`VSEssentials` 28, `VSSurvivalMod` 71) |
+| `ServerOptions.SuperflatWorld(false)` (Tier 3) | ~2.0 s | **~670 ms** (563–917 ms) | ~10 ms | 32 (+ 2 async = 34) | 7 | 125 (`VSEssentials` 45, `VSSurvivalMod` 76, `VSCreativeMod` 4) |
+| `ServerOptions.SuperflatWorld(true)` (Tier 4) | ~12.0 s | **~6.1 s** (5.9–6.5 s) | ~40 ms | 32 (+ 2 async = 34) | 7 | 125 (`VSEssentials` 45, `VSSurvivalMod` 76, `VSCreativeMod` 4) |
 
 ---
 
@@ -149,9 +151,9 @@ A **cold launch** is the first `TestServer` in a fresh .NET process, paying one-
 
 ### Core `ServerSystem` Dependency Graph and Tier Mapping
 
-`ServerMain.Launch()` instantiates 33 core `ServerSystem`s in fixed order. Enabling all 32 safe core systems—excluding only `ServerSystemUpnp`, which performs Universal Plug and Play (UPnP) router port forwarding—adds only ~17 ms over Tier 1's 12 `ServerSystem`s.
+`ServerMain.Launch()` instantiates 33 core `ServerSystem`s in fixed order. StoryTest enables all 32 safe core systems by default—excluding only `ServerSystemUpnp`, which performs Universal Plug and Play (UPnP) router port forwarding.
 
-Across fully warmed interleaved benchmarks (10 rounds), Tier 1 (`AssetsOnly`) averages ~75 ms launch (~41 ms dispose), while Tier 2 (`WithWorld`) averages ~122 ms launch (~34 ms dispose). Tier 2 excludes survival terrain worldgen. Its startup gap over Tier 1 comes mainly from the 20 extra core `ServerSystem`s and 8 extra runtime `ModSystem`s (such as `WeatherSystemServer` and `PathfindingAsync`).
+Tier 2 (`EmptyWorld`) excludes survival terrain worldgen and `VSCreativeMod`. Its extra startup time over Tier 1 (`AssetsOnly`, see Section 6) comes mainly from the 20 additional core `ServerSystem`s and 8 extra runtime `ModSystem`s (such as `WeatherSystemServer` and `PathfindingAsync`).
 
 Two internal dependencies constrain which core systems can run together:
 
@@ -160,44 +162,47 @@ Two internal dependencies constrain which core systems can run together:
 
 The 33 core `ServerSystem`s fall into four groups across tiers:
 
-- **Faked (4 systems — Tiers 1–2, `public` / `internal`)**:
+- **Faked (4 systems — Tiers 1–4, `public` / `internal`)**:
   - **Role in StoryTest**: Replace master-server HTTP, binary path / ModDB fetch / asset filtering, SQLite `.vcdbs`, and disk `serverconfig.json`.
   - **Systems**: `FakeServerSystemHeartbeat`, `FakeServerSystemModHandler`, `FakeServerSystemLoadAndSaveGame`, `FakeServerSystemLoadConfig`.
 - **Denied by default (1 system — `public`)**:
   - **Role in StoryTest**: Performs UPnP router port forwarding; excluded in all tiers.
   - **Systems**: `ServerSystemUpnp`.
-- **Native — Tier 1 (`AssetsOnly`) + Tier 2 (8 systems — mixed `public` and `internal`)**:
+- **Native — Tier 1 (`AssetsOnly`) + Tiers 2–4 (8 systems — mixed `public` and `internal`)**:
   - **Role in StoryTest**: Zero extra threads when `ServerBlockTicks` is stripped in Tier 1. `ServerSystemCalendar` and `ServerSystemBlockSimulation` initialize `GameWorldCalendar`, run `OnLoadedNative`, and resolve real drops, smelting, nutrition, and transition stacks.
   - **Systems**: `ServerSystemCalendar`, `ServerSystemCommands`, `ServerSystemBlockSimulation`, `ServerSystemRemapperAssistant`, `ServerSystemBlockIdRemapper`, `ServerSystemItemIdRemapper`, `ServerSystemEntityCodeRemapper`, `ServerSystemMonitor`.
-- **Native — Tier 2 (`WithWorld` and `new ServerOptions()`) (20 systems — mixed `public` and `internal`)**:
+- **Native — Tiers 2–4 (`EmptyWorld`, `SuperflatWorld(false)`, `SuperflatWorld(true)`, and `new ServerOptions()`) (20 systems — mixed `public` and `internal`)**:
   - **Role in StoryTest**: Provide chat commands, inventories, `PhysicsManager` entity physics, chunk compression/unloading, and optional relighting. Two `ServerSystemAsync` entries (`ai-pathfinding`, `CheckLeafDecay`) append at runtime via `AddServerThread`, bringing runtime `Server.Systems.Length` to 34 (33 without relight).
   - **Systems**: `ServerSystemClientAwareness`, `ServerSystemNotifyPing`, `ServerSystemKickAfkPlayers`, `PlayerAntiAbuseMonitor`, `ServerySystemPlayerGroups`, `ServerSystemEntitySimulation`, `CmdPlayer`, `ServerSystemInventory`, `ServerSystemAutoSaveGame`, `ServerSystemCompressChunks`, `ServerSystemSupplyChunks`, `ServerSystemSupplyChunkCommands`, `ServerSystemRelight`, `ServerSystemSendChunks`, `ServerSystemUnloadChunks`, `ServerSystemMacros`, `ServerSystemEntitySpawner`, `ServerSystemWorldAmbient`, `ServerUdpNetwork`, `ServerSystemBlockLogger`.
 
 Because 9 native core systems are `internal` in `VintagestoryLib`, the `ServerOptions` factory methods configure `AllowSystems` and `DenySystems` differently by tier:
 
-- `new ServerOptions()` and `ServerOptions.WithWorld()` leave `AllowSystems` empty and set `DenySystems = [typeof(ServerSystemUpnp)]`. All 32 safe core systems (including internal ones) start by default, while callers can still exclude public systems (such as `ServerSystemRelight`) via `DenySystems`.
+- `new ServerOptions()`, `ServerOptions.EmptyWorld()`, `ServerOptions.SuperflatWorld(false)`, and `ServerOptions.SuperflatWorld(true)` leave `AllowSystems` empty and set `DenySystems = [typeof(ServerSystemUpnp)]`. All 32 safe core systems (including internal ones) start by default, while callers can still exclude public systems (such as `ServerSystemRelight`) via `DenySystems`.
 - `ServerOptions.AssetsOnly()` flips to an explicit allowlist with `DenySystems = [typeof(ServerSystem)]` and only Tier 1's 12 core systems in `AllowSystems`. Internal systems like `ServerSystemCalendar` and `ServerSystemCommands` are resolved by name via reflection.
 
-### Built-In `ModSystem` Dependency Graph (`VSEssentials`, `VSSurvivalMod`)
+### Built-In `ModSystem` Dependency Graph (`VSEssentials`, `VSSurvivalMod`, `VSCreativeMod`)
 
-Vintage Story v1.22.7 instantiates **121** server-side `ModSystem`s across `VSEssentials` (**45**) and `VSSurvivalMod` (**76**). On filtered assets, those systems start in milliseconds.
+Vintage Story v1.22.7 instantiates **125** server-side `ModSystem`s across its three built-in mods: **45** in `VSEssentials`, **76** in `VSSurvivalMod`, and **4** in `VSCreativeMod`. Startup latency in `SuperflatWorld(true)` is driven by asset volume across 14,091 blocks and 4,469 items (during a cold Tier 4 launch, `ModRegistryObjectTypeLoader` takes ~6.8 s and `RecipeLoader` takes ~1.1 s). The other 123 `ModSystem`s combined take ~40 ms on filtered assets.
 
-Three `ModSystem` dependency groups determine what each tier includes:
+Four `ModSystem` dependency groups determine what each tier includes:
 
-- **Core content, recipes & gameplay (91 systems — Tiers 1–2)**:
+- **Core content, recipes & gameplay (91 systems — Tiers 1–4)**:
   - **Assemblies & key systems**: `VSEssentials` (23): `Core`, `ModRegistryObjectTypeLoader`, `ModJsonPatchLoader`, `RoomRegistry`, `POIRegistry`, `PathfindSystem`, `EntityPartitioning`, `ClothManager`, `ModSystemItemRendererOptimizer`, etc. `VSSurvivalMod` (68): `SurvivalCoreSystem`, `RecipeRegistrySystem`, `RecipeLoader`, `CharacterSystem`, `MechanicalPowerMod`, `ModSystemBlockReinforcement`, `ModTemperature`, `SystemTemporalStability`, `ModSystemRifts`, etc.
   - **Dependencies**: Safe with zero background threads and zero logged errors on filtered assets.
-- **Background-thread, map & weather systems (8 systems — Tier 2, denied in Tier 1 `AssetsOnly`)**:
+- **Background-thread, map & weather systems (8 systems — Tiers 2–4, denied in Tier 1 `AssetsOnly`)**:
   - **Assemblies & key systems**: `VSEssentials` (5): `PathfindingAsync` (`ai-pathfinding` thread), `LeafBlockDecay` (`CheckLeafDecay` thread), `WorldMapManager` (`mapLayerGenThread`), `WeatherSystemServer`, `WeatherSystemCommands`. `VSSurvivalMod` (3): `ModSystemOreMap`, `ModSystemEntityOwnership`, `ModSystemFireFromLightning`.
   - **Dependencies**: `ModSystemOreMap` and `ModSystemEntityOwnership` call `WorldMapManager.RegisterMapLayer`; `WeatherSystemCommands` and `ModSystemFireFromLightning` dereference `WeatherSystemServer`. Denying all 8 keeps Tier 1 strictly zero-thread and zero-error.
-- **Standard-terrain survival worldgen & dependents (22 systems — denied by default in Tiers 1–2)**:
+- **Standard-terrain survival worldgen & dependents (22 systems — Tiers 3–4, denied by default in Tiers 1–2)**:
   - **Assemblies & key systems**: `VSEssentials` (17): 14 `ModStdWorldGen` subclasses (`GenTerra`, `GenCaves`, `GenDeposits`, `GenStructures`, `GenHotSprings`, `GenBlockLayers`, `GenVegetationAndPatches`, etc.), `GenMaps`, `GenLightSurvival`, `WgenCommands`. `VSSurvivalMod` (5): 3 `ModStdWorldGen` subclasses (`GenDevastationLayer`, `GenDungeons`, `GenStoryStructures`), `ModSystemDevastationEffects`, `WgenCommandsExt`.
-  - **Dependencies**: `ModSystemDevastationEffects` requires `GenDevastationLayer`'s `"devastation"` channel; `WgenCommands`/`WgenCommandsExt` depend on `GenStructures`/`GenMaps`/`GenDeposits`. Under `DisallowByDefault = true`, 9 of these generators throw missing `worldgen/*.json` exceptions while doing nothing on `superflat` worlds.
+  - **Dependencies**: `ModSystemDevastationEffects` requires `GenDevastationLayer`'s `"devastation"` channel; `WgenCommands`/`WgenCommandsExt` depend on `GenStructures`/`GenMaps`/`GenDeposits`. Under Tier 2's empty worldgen allowlist, 9 of these generators throw missing `worldgen/*.json` exceptions while doing nothing on `superflat` worlds. Under Tier 3's minimal 13-block / 22-item / 8-worldgen allowlist (`SuperflatWorld(false)`), all 22 initialize cleanly with zero errors and zero warnings alongside `VSCreativeMod`.
+- **Creative mod & superflat terrain (4 systems — Tiers 3–4 via `ServerOptions.LoadCreativeMod = true`)**:
+  - **Assemblies & key systems**: `VSCreativeMod` (4): `Core`, `GenBlockLayersFlat`, `GenLightCreative`, `WorldEdit`.
+  - **Dependencies**: `GenBlockLayersFlat.loadGamePre()` requires `worldgen/layers.json` plus claystone and soil blocks, so `LoadCreativeMod` defaults to `false` in Tiers 1–2. In Tiers 3 and 4, it generates real superflat layers (`rock-claystone`, `soil-medium-none`, `soil-medium-normal`) with zero errors.
 
 ### Engine Invariants Shaping StoryTest's Design
 
 Three non-obvious Vintage Story invariants dictate specific guards in `TestServer` and its fakes:
 
 - **Single `OnLoadedNative` invocation**: `ServerSystemBlockSimulation` calls `OnLoadedNative` on every block and item during `OnBeginModsAndConfigReady`. Calling it a second time crashes `CollectibleBehaviorArtPigment` (which nulls a temporary material array on first load). `TestServer` therefore runs its manual fallback only when custom `ServerOptions` exclude `ServerSystemBlockSimulation` (and similarly skips manual `GameCalendar` creation when `ServerSystemCalendar` is active).
-- **Empty `"superflat"` worldgen handler**: When `WithWorld()` excludes standard survival worldgen, `ServerEventAPI.TriggerInitWorldGen` logs an error if no handler exists for `"superflat"`. `FakeServerSystemLoadAndSaveGame` pre-creates an empty `"superflat"` handler in `OnWorldgenStartup` (when `ServerSystemSupplyChunks` is active) solely to suppress `TriggerInitWorldGen()`'s missing-worldgen error until terrain worldgen is enabled.
+- **Empty `"superflat"` worldgen handler**: When Tier 2 (`EmptyWorld()`) excludes standard survival worldgen and `VSCreativeMod`, `ServerEventAPI.TriggerInitWorldGen` logs an error if no handler exists for `"superflat"`. `FakeServerSystemLoadAndSaveGame` pre-creates an empty `"superflat"` handler whenever `createEmptySuperflatHandler` is `true` (`!Options.LoadCreativeMod` — `true` in Tier 2, `false` in Tiers 3–4) so `TriggerInitWorldGen()` does not log a missing-worldgen error in Tier 2 while missing generators still surface as errors in Tiers 3–4.
 - **Conditional mod search path**: Passing `BaseDirectory/..` to `ModLoader` when `BaseDirectory` contains no `modinfo.json` (as in StoryTest's own self-tests) logs a spurious missing-`modinfo.json` error. `FakeServerSystemModHandler` omits that search path and logs a notification instead.

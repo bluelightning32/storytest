@@ -90,9 +90,9 @@ public class ServerOptions {
 
   /// <summary>
   /// Mod systems allowed to start from <c>VSEssentials</c>,
-  /// <c>VSSurvivalMod</c>, and loaded mods. Any system that inherits from a
-  /// type in this list is allowed. If a system matches both
-  /// <see cref="AllowModSystems"/> and <see cref="DenyModSystems"/>,
+  /// <c>VSSurvivalMod</c>, <c>VSCreativeMod</c>, and loaded mods. Any system
+  /// that inherits from a type in this list is allowed. If a system matches
+  /// both <see cref="AllowModSystems"/> and <see cref="DenyModSystems"/>,
   /// <see cref="AllowModSystems"/> wins.
   /// </summary>
   public List<Type> AllowModSystems = [];
@@ -103,7 +103,7 @@ public class ServerOptions {
   /// matches both <see cref="AllowModSystems"/> and
   /// <see cref="DenyModSystems"/>, <see cref="AllowModSystems"/> wins. Defaults
   /// to the standard-terrain survival worldgen systems so
-  /// <c>new ServerOptions()</c> matches Tier 2 (<see cref="WithWorld"/>).
+  /// <c>new ServerOptions()</c> matches Tier 2 (<see cref="EmptyWorld"/>).
   /// </summary>
   public List<Type> DenyModSystems = [..StandardWorldGenModSystems];
 
@@ -113,6 +113,24 @@ public class ServerOptions {
   /// <see cref="AssetsOnly"/>) so no background server threads are spawned.
   /// </summary>
   public bool StartServerThreads = true;
+
+  /// <summary>
+  /// When true, loads <c>VSCreativeMod.dll</c> alongside <c>VSEssentials</c>
+  /// and <c>VSSurvivalMod</c>, enabling <c>GenBlockLayersFlat</c>,
+  /// <c>GenLightCreative</c>, and <c>WorldEdit</c>. Requires worldgen assets
+  /// (such as <c>layers.json</c>) to be allowed; enabled automatically by
+  /// <see cref="SuperflatWorld"/>.
+  /// </summary>
+  public bool LoadCreativeMod = false;
+
+  /// <summary>
+  /// When true, reloads localization files from <c>AssetManager</c> via
+  /// <c>Lang.Load</c> so mod <c>lang/*.json</c> files and patched translations
+  /// are applied. Defaults to false (<c>Lang.PreLoad</c> still loads base
+  /// <c>assets/game/lang/en.json</c> keys); enabled automatically by
+  /// <see cref="SuperflatWorld"/> when <c>allowByDefault</c> is <c>true</c>.
+  /// </summary>
+  public bool LoadLang = false;
 
   public StartServerArgs ServerArgs =
       new() { PlayStyle = "creativebuilding", WorldType = "superflat" };
@@ -136,7 +154,10 @@ public class ServerOptions {
   /// </summary>
   public static ServerOptions AssetsOnly() {
     return new ServerOptions {
-      DisallowByDefault = true, StartServerThreads = false,
+      DisallowByDefault = true,
+      StartServerThreads = false,
+      LoadCreativeMod = false,
+      LoadLang = false,
       AllowSystems =
           [
             typeof(FakeServerSystemHeartbeat),
@@ -172,7 +193,69 @@ public class ServerOptions {
   /// assets, all safe server systems, all non-worldgen vanilla mod systems,
   /// and chunk relighting enabled. Equivalent to <c>new ServerOptions()</c>.
   /// </summary>
-  public static ServerOptions WithWorld() { return new ServerOptions(); }
+  public static ServerOptions EmptyWorld() { return new ServerOptions(); }
+
+  /// <summary>
+  /// Tier 3 (<paramref name="allowByDefault"/> = <c>false</c>) and Tier 4
+  /// (<paramref name="allowByDefault"/> = <c>true</c>) preset with all 32
+  /// safe core server systems (excluding only <see cref="ServerSystemUpnp"/>)
+  /// and all 125 built-in server mod systems from <c>VSEssentials</c>,
+  /// <c>VSSurvivalMod</c>, and <c>VSCreativeMod</c>, generating real creative
+  /// superflat terrain (<c>rock-claystone</c>, <c>soil-medium-none</c>,
+  /// <c>soil-medium-normal</c>).
+  /// When <paramref name="allowByDefault"/> is <c>false</c>, keeps
+  /// <see cref="DisallowByDefault"/> enabled and <see cref="LoadLang"/>
+  /// disabled, allowlisting only the minimal vanilla block and worldgen JSON
+  /// files needed for zero-error, zero-warning superflat startup (add extra
+  /// files via <c>.Add(...)</c> / <c>.UnionWith(...)</c> on
+  /// <see cref="AllowedBlockFiles"/>, <see cref="AllowedItemFiles"/>, and
+  /// <see cref="OtherAllowedAssetFiles"/>[<c>AssetCategory.worldgen</c>] rather
+  /// than replacing those collections). When <paramref name="allowByDefault"/>
+  /// is <c>true</c>, loads all vanilla assets and reloads <c>lang/*.json</c>
+  /// via <c>Lang.Load</c>.
+  /// </summary>
+  public static ServerOptions SuperflatWorld(bool allowByDefault) {
+    ServerOptions options = new() { DisallowByDefault = !allowByDefault,
+                                    StartServerThreads = true,
+                                    LoadCreativeMod = true,
+                                    LoadLang = allowByDefault,
+                                    AllowSystems = [],
+                                    DenySystems = [typeof(ServerSystemUpnp)],
+                                    AllowModSystems = [],
+                                    DenyModSystems = [] };
+    if (!allowByDefault) {
+      options.AllowedBlockFiles = [
+        // Superflat worldgen and terrain layers.
+        "rock.json", "soil.json", "snowlayer.json", "snowblock.json",
+        "glacierice.json", "packedglacierice.json", "tallgrass.json",
+        "muddygravel.json",
+        // Companions preventing missing-drop, BlockLakeIce, and ArtPigment
+        // startup warnings (or NullReferenceException on water-still-7).
+        "glacierice-meltable.json", "water.json", "full-plain.json",
+        "full-colored.json", "caveart.json"
+      ];
+      options.AllowedItemFiles = [
+        // Direct block drops from tallgrass and rock.
+        "drygrass.json", "stone.json", "gem-rough.json",
+        // Transitive smelting, grinding, and crushing targets of stone.json.
+        "ingot.json", "salt.json", "lime.json", "quicklime.json",
+        "crushed.json", "powder.json", "powder-graded.json",
+        // CharacterSystem starting clothes referenced by
+        // config/characterclasses.json.
+        "arm.json", "emblem.json", "face.json", "foot.json", "hand.json",
+        "head.json", "lowerbody.json", "neck.json", "shoulder.json",
+        "upperbody.json", "upperbodyover.json", "waist.json"
+      ];
+      options.OtherAllowedAssetFiles =
+          new Dictionary<AssetCategory,
+                         HashSet<string>> { [AssetCategory.worldgen] = [
+            "layers.json", "global.json", "blocklayers.json", "rockstrata.json",
+            "deposits.json", "landforms.json", "geologicprovinces.json",
+            "treengenproperties.json"
+          ] };
+    }
+    return options;
+  }
 
   public string[] ResolvePaths() {
     return AssetOrigins ?? GetDefaultAssetOrigins();

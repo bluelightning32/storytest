@@ -30,12 +30,28 @@ namespace Delightful.StoryTest;
 /// <see cref="FakeGameDbConnection"/>, sets a placeholder filename so
 /// free-space checks pass during <c>SaveGameInline</c>, skips
 /// <c>OnWorldgenStartup</c> when <c>ServerSystemSupplyChunks</c> is excluded
-/// (Tier 1), and pre-creates an empty <c>superflat</c> worldgen handler so
-/// <c>TriggerInitWorldGen()</c> does not log a missing-worldgen error in Tier 2
-/// (<see cref="ServerOptions.WithWorld()"/>).</para>
+/// (Tier 1), and optionally pre-creates an empty <c>superflat</c> worldgen
+/// handler so <c>TriggerInitWorldGen()</c> does not log a missing-worldgen
+/// error when <c>VSCreativeMod</c> is excluded (Tier 2).</para>
 /// </summary>
 public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
-  public FakeServerSystemLoadAndSaveGame(ServerSystem real) : base(real) {
+  private readonly bool _createEmptySuperflatHandler;
+
+  /// <summary>
+  /// Wraps <paramref name="real"/>, optionally pre-creating an empty
+  /// <c>superflat</c> worldgen handler when <c>VSCreativeMod</c> is excluded.
+  /// </summary>
+  /// <param name="real">The real <c>ServerSystemLoadAndSaveGame</c>
+  /// instance.</param>
+  /// <param name="createEmptySuperflatHandler">True to pre-create an empty
+  /// <c>superflat</c> worldgen handler so <c>TriggerInitWorldGen()</c> does not
+  /// log a missing-worldgen error in Tier 2. Pass false in Tiers 3–4 so any
+  /// missing superflat generator surfaces as an error rather than being
+  /// silently masked.</param>
+  public FakeServerSystemLoadAndSaveGame(ServerSystem real,
+                                         bool createEmptySuperflatHandler)
+      : base(real) {
+    _createEmptySuperflatHandler = createEmptySuperflatHandler;
     ChunkServerThread chunkServerThread = Server.ChunkThread;
     for (int i = 0; i < chunkServerThread.serversystems.Length; ++i) {
       if (chunkServerThread.serversystems[i] == real) {
@@ -66,10 +82,15 @@ public class FakeServerSystemLoadAndSaveGame : ForwardServerSystem {
   }
 
   private void OnWorldgenStartup() {
-    if (((ICoreServerAPI)Server.Api).WorldManager.SaveGame.WorldType ==
-        "superflat") {
-      // Tier 2 (WithWorld) excludes terrain worldgen, so pre-creating an empty
-      // "superflat" handler suppresses TriggerInitWorldGen()'s missing-worldgen
+    if (_createEmptySuperflatHandler &&
+        ((ICoreServerAPI)Server.Api).WorldManager.SaveGame.WorldType ==
+            "superflat") {
+      // The "superflat" worldgen handler is only missing in Tier 2
+      // (EmptyWorld), where VSCreativeMod and StandardWorldGenModSystems are
+      // excluded. Tiers 3 and 4 load VSCreativeMod's GenBlockLayersFlat and
+      // pass false so a missing superflat generator surfaces as an error.
+      // Pre-creating an empty handler intentionally does not register terrain
+      // generation; it only suppresses TriggerInitWorldGen()'s missing-worldgen
       // error while ServerSystemSupplyChunks initializes worldgenHandler and
       // mapMiddleSpawnPos.
       Server.ModEventManager.GetOrCreateWorldGenHandler("superflat");
