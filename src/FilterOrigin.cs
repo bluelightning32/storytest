@@ -18,8 +18,9 @@ namespace Delightful.StoryTest;
 /// filtering and passes every vanilla asset through from the underlying origin
 /// unmodified.</para>
 ///
-/// <para>Filters <c>GetAssets</c> to base filenames in the category's
-/// allowlist. Filtering avoids loading ~14,000 unneeded vanilla blocks and
+/// <para>Filters <c>GetAssets</c> to base filenames in the category's allowlist
+/// and returns <c>[]</c> immediately without scanning disk when the allowlist
+/// is empty. Filtering avoids loading ~14,000 unneeded vanilla blocks and
 /// ~4,400 items and isolates tests from unlisted vanilla assets (verified by
 /// <c>LoadAssets.VSItemsFiltered</c> and
 /// <c>LoadAssets.VSBlocksFiltered</c>).</para>
@@ -38,20 +39,28 @@ internal class FilterOrigin(IAssetOrigin original,
 
   public List<IAsset> GetAssets(AssetCategory category,
                                 bool shouldLoad = true) {
-    List<IAsset> assets = _original.GetAssets(category, shouldLoad);
     if (_allow.TryGetValue(category, out HashSet<string> allow)) {
+      if (allow.Count == 0) {
+        return [];
+      }
+      List<IAsset> assets = _original.GetAssets(category, shouldLoad);
       assets.RemoveAll((IAsset asset) => !allow.Contains(asset.Name));
+      return assets;
     }
-    return assets;
+    return _original.GetAssets(category, shouldLoad);
   }
 
   public List<IAsset> GetAssets(AssetLocation baseLocation,
                                 bool shouldLoad = true) {
-    List<IAsset> assets = _original.GetAssets(baseLocation, shouldLoad);
     if (_allow.TryGetValue(baseLocation.Category, out HashSet<string> allow)) {
+      if (allow.Count == 0) {
+        return [];
+      }
+      List<IAsset> assets = _original.GetAssets(baseLocation, shouldLoad);
       assets.RemoveAll((IAsset asset) => !allow.Contains(asset.Name));
+      return assets;
     }
-    return assets;
+    return _original.GetAssets(baseLocation, shouldLoad);
   }
 
   public bool

@@ -118,3 +118,5 @@ Each fake class documents its full specification in XML doc comments so details 
 ### How StoryTest Filters Vanilla Assets
 
 StoryTest leaves `GameOrigin` and `CustomAppOrigins` unfiltered so core engine files and every asset belonging to the mod under test always load. Vanilla `CustomModOrigins` are wrapped in `FilterOrigin`, which leaves `worldproperties` and `config` open and filters all other categories against `ServerOptions` allowlists when `DisallowByDefault` is `true`.
+
+When a category's allowlist is empty, `FilterOrigin` returns an empty list immediately instead of scanning ~20,000 disallowed survival files. That cuts `AssetManager.AddExternalAssets` from ~273 ms to ~5 ms.
