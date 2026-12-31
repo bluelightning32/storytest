@@ -437,9 +437,36 @@ using TestServer server = new(options);
 server.StepTicks(10, 100);
 ```
 
-### Creating Fake Players
+### Creating Offline and Online Fake Players
 
-- **`GetOrAddPlayer(string name, string uid)`**: Registers a player record returning `IServerPlayer` (and returns the same instance on repeat calls with the same `uid`, as verified in [CanAddPlayers](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=CanAddPlayers)). Use this for permission checks or player-data lookups.
+- **`GetOrAddPlayer(string name, string uid)`**: Registers a player record without bringing the player online (returning the same `IServerPlayer` on repeat calls with the same `uid`; see [CanAddPlayers](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=CanAddPlayers)). Use this for permission checks or player-data lookups.
+- **`ConnectPlayer(string name, string uid, Vec3d position)`**: Spawns the player entity at `position` and runs Vintage Story's real join handlers (`PlayerJoin`, `PlayerCreate` on first join, and `PlayerNowPlaying`) using a default `MockNetConnection` (see [ConnectPlayerSpawnsEntityMarksPlayingAndUpdatesPositionOnRepeatCall](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestServerTest.cs&q=ConnectPlayerSpawnsEntityMarksPlayingAndUpdatesPositionOnRepeatCall)). Use this for systems that need a live online player, such as entity tracking, gravity, player inventories, or player-only chat commands.
+- **`DisconnectPlayer(ServerPlayer player)`**: Fires `PlayerLeave` and `PlayerDisconnect`, despawns the player entity, and clears the active client connection so a later `ConnectPlayer` call reconnects the same player cleanly (see [ConnectDisconnectAndReconnectTriggerJoinAndLeaveEvents](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestServerTest.cs&q=ConnectDisconnectAndReconnectTriggerJoinAndLeaveEvents)).
+
+```csharp
+ServerOptions options = ServerOptions.EmptyWorld();
+options.AllowedBlockFiles = ["rock.json"];
+using TestServer server = new(options);
+server.SetChunkDBThreadPaused(true);
+server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+server.LoadChunksInline();
+
+// Bring an online player into the world so nearby dropped items are tracked
+// and simulated by entity physics, and give the player an item stack.
+IServerPlayer player =
+    server.ConnectPlayer("tester", "uid-tester", new Vec3d(8.5, 3.0, 2.5));
+Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+Assert.IsTrue(
+    player.InventoryManager.TryGiveItemstack(new ItemStack(granite, 2)));
+```
+
+#### Inspecting and Replying to Packets (`MockNetConnection`)
+
+Pass a configured `MockNetConnection` to the 4-argument overload **`ConnectPlayer(string name, string uid, Vec3d position, NetConnection connection)`** to test network packets (see [MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestServerTest.cs&q=MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform)):
+
+- **`PacketReceived`** (or the 1-argument constructor callback): Runs synchronously for each non-ping server-to-client packet.
+- **`SendToServer(Packet_Client packet)`**: Serializes a client-to-server packet and queues it for delivery on the next `StepTicks` call.
+- **`PingPacketReceived`**: Runs for server ping packets and defaults to replying automatically so the player does not time out (see [MockNetConnectionAutoRepliesToServerPingsAndAvoidsTimeoutDisconnect](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestServerTest.cs&q=MockNetConnectionAutoRepliesToServerPingsAndAvoidsTimeoutDisconnect)). Replace it or set it to `null` to simulate a timed-out client.
 
 ---
 

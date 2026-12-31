@@ -9,7 +9,9 @@ using System.Threading;
 using Delightful.StoryTest.Extensions;
 
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
+using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
 using Vintagestory.Common;
 using Vintagestory.Server;
@@ -23,15 +25,11 @@ namespace Delightful.StoryTest;
 /// normally performed by <c>ServerProgram</c> and <c>ServerMain</c>.</para>
 ///
 /// <para>Wherever Vintage Story already encapsulates behavior in a
-/// <see cref="ServerSystem"/> or interface, <see cref="TestServer"/> installs a
-/// fake subsystem (<see cref="FakeServerSystemHeartbeat"/>,
-/// <see cref="FakeServerSystemModHandler"/>,
-/// <see cref="FakeServerSystemLoadConfig"/>,
-/// <see cref="FakeServerSystemLoadAndSaveGame"/>, and
-/// <see cref="FakeGameDbConnection"/>). Only
-/// process-level bootstrap/teardown steps that happen outside
-/// <see cref="ServerSystem"/> hooks (or that sleep on wall-clock time in real
-/// <c>ServerMain</c>) live directly in this class.</para>
+/// <see cref="ServerSystem"/> or networking interface, <see cref="TestServer"/>
+/// installs a fake subsystem (see <c>docs/architecture.md</c> for the full
+/// catalog of fake subsystems). Only process-level bootstrap, stepping, and
+/// teardown steps that happen outside those hooks (or that sleep on wall-clock
+/// time in real <c>ServerMain</c>) live directly in this class.</para>
 /// </summary>
 public class TestServer : IDisposable {
   public ServerMain Server;
@@ -53,7 +51,10 @@ public class TestServer : IDisposable {
     set { Server.Systems = value; }
   }
 
+  private readonly MockNetServer _mockNetServer = new();
+  private readonly NoopUdpNetServer _noopUdpNetServer = new();
   private bool _disposed;
+  private int _nextClientId = 1;
 
   public TestServer() : this(new ServerOptions()) {}
 
@@ -99,6 +100,9 @@ public class TestServer : IDisposable {
       Server = new(options.ServerArgs, rawArgs, programArgs,
                    false) { exitState = new GameExitState(),
                             ReducedServerThreads = true };
+      Server.MainSockets[0] = _mockNetServer;
+      Server.UdpSockets[0] = _noopUdpNetServer;
+      Server.UdpSockets[1] = _noopUdpNetServer;
 
       FakeMain(vsPath);
 
@@ -210,20 +214,154 @@ public class TestServer : IDisposable {
     GC.SuppressFinalize(this);
   }
 
+  /// <summary>
+  /// Registers an offline <see cref="ServerPlayer"/> backed by a
+  /// <see cref="ConnectedClient"/>, reusing Vintage Story's
+  /// <c>ConnectedClient.Initialise</c> (normally called in
+  /// <c>ServerMain.HandleClientPacket_mainthread</c> on <c>NewConnection</c>)
+  /// and <c>ConnectedClient.LoadOrCreatePlayerData</c> (normally called in
+  /// <c>ServerMain.FinalizePlayerIdentification</c>).
+  /// </summary>
   public ServerPlayer GetOrAddPlayer(string name, string uid) {
     if (Server.PlayersByUid.TryGetValue(uid, out ServerPlayer player)) {
       return player;
     }
-    ServerWorldPlayerData fakeData = ServerWorldPlayerData.CreateNew(name, uid);
-    player = new(Server, fakeData);
-    ConnectedClient client =
-        new(1) { Player = player, FallbackPlayerName = name };
+    return CreateOfflinePlayer(name, uid);
+  }
 
-    FieldInfo clientField = player.GetType().GetField(
-        "client", BindingFlags.Instance | BindingFlags.NonPublic);
-    clientField.SetValue(player, client);
-    Server.PlayersByUid.Add(uid, player);
+  private ServerPlayer CreateOfflinePlayer(string name, string uid) {
+    Server.PlayerDataManager.GetOrCreateServerPlayerData(uid, name);
+    ConnectedClient client = new(_nextClientId++) { FallbackPlayerName = name };
+    client.Initialise();
+    client.LoadOrCreatePlayerData(Server, name, uid);
+
+    ServerPlayer player = client.Player;
+    player.Client = client;
     return player;
+  }
+
+  /// <summary>
+  /// <para>Brings a fake <see cref="ServerPlayer"/> online in
+  /// <see cref="EnumClientState.Playing"/> at <paramref name="position"/>,
+  /// backed by a default <see cref="MockNetConnection"/>.</para>
+  /// </summary>
+  /// <param name="name">Display name for the player.</param>
+  /// <param name="uid">Unique player identifier.</param>
+  /// <param name="position">Initial world position of the player.</param>
+  /// <returns>The connected playing <see cref="ServerPlayer"/>.</returns>
+  public ServerPlayer ConnectPlayer(string name, string uid, Vec3d position) {
+    return ConnectPlayer(name, uid, position, new MockNetConnection());
+  }
+
+  /// <summary>
+  /// <para>Brings a fake <see cref="ServerPlayer"/> online in
+  /// <see cref="EnumClientState.Playing"/> at <paramref name="position"/>,
+  /// backed by <paramref name="connection"/> (typically a
+  /// <see cref="MockNetConnection"/>; see its docs for packet inspection,
+  /// replies, and ping handling).</para>
+  ///
+  /// <para>Performs synchronous entity spawning at <paramref name="position"/>
+  /// (instead of <c>ServerMain.FinalizePlayerIdentification</c>) and then
+  /// invokes Vintage Story's real <c>HandleRequestJoin</c>,
+  /// <c>HandleClientLoaded</c>, and <c>HandlePlayerReady</c> handlers (firing
+  /// <see cref="ServerSystem.OnPlayerJoin"/>,
+  /// <see cref="ServerSystem.OnPlayerJoinPost"/>, <c>PlayerJoin</c>,
+  /// <c>PlayerCreate</c> on first join, <c>PlayerNowPlaying</c>, and
+  /// <c>PlayerReady</c>). Required for systems that need a live online client
+  /// in <c>ServerMain.Clients</c>, such as <c>PhysicsManager</c> entity
+  /// tracking, <c>ServerSystemEntitySimulation</c>,
+  /// <c>ServerSystemInventory</c>, and
+  /// <c>ServerSystemClientAwareness</c>.</para>
+  /// </summary>
+  /// <param name="name">Display name for the player.</param>
+  /// <param name="uid">Unique player identifier.</param>
+  /// <param name="position">Initial world position of the player.</param>
+  /// <param name="connection">Loopback connection backing the client.</param>
+  /// <returns>The connected playing <see cref="ServerPlayer"/>.</returns>
+  public ServerPlayer ConnectPlayer(string name, string uid, Vec3d position,
+                                    NetConnection connection) {
+    ArgumentNullException.ThrowIfNull(position);
+    ArgumentNullException.ThrowIfNull(connection);
+
+    ServerPlayer player;
+    ConnectedClient client;
+    if (Server.PlayersByUid.TryGetValue(uid, out ServerPlayer existing) &&
+        existing.Client is ConnectedClient existingClient) {
+      if (Server.Clients.ContainsKey(existingClient.Id)) {
+        existing.Entity.Pos.SetPos(position);
+        return existing;
+      }
+      // Reuse the offline player created by GetOrAddPlayer before first join.
+      player = existing;
+      client = existingClient;
+    } else {
+      // First join or reconnect after DisconnectPlayer cleared player.Client.
+      // LoadOrCreatePlayerData reuses saved ServerWorldPlayerData when present
+      // (leaving IsNewEntityPlayer false on reconnect).
+      player = CreateOfflinePlayer(name, uid);
+      client = player.Client;
+    }
+
+    // Cannot call ServerMain.FinalizePlayerIdentification directly: it spawns
+    // at GetSpawnPosition/GetJoinPosition instead of the caller's position, and
+    // when spawnRadius > 0 or the default spawn chunk is unloaded (always true
+    // in Tier 2 EmptyWorld), it enqueues an async chunk load on fastChunkQueue
+    // and returns without calling SpawnEntity.
+    player.Entity.WatchedAttributes.SetString("playerUID", uid);
+    player.Entity.Pos.SetPos(position);
+    Server.SpawnEntity(player.Entity);
+    player.Entity.SetName(name);
+
+    // Attach the supplied connection and register the client before invoking
+    // Vintage Story's real post-identification packet handlers.
+    connection.client = client;
+    if (connection is MockNetConnection mockConnection) {
+      mockConnection.Attach(_mockNetServer);
+    }
+    client.Socket = connection;
+    client.FallBackToTcp = true;
+    client.IsNewClient = false;
+    client.Ping.SetTimeoutThreshold(Server.Config.ClientConnectionTimeout);
+    Server.Clients[client.Id] = client;
+
+    // Cannot call ClientPackets.RequestJoin(): it reads
+    // ClientSettings.Language, whose static constructor reads/writes
+    // clientsettings.json on disk, mutates RuntimeEnv.GUIScale, and
+    // dereferences ScreenManager.Platform.Logger (null in headless server
+    // tests) if loading fails.
+    Server.HandleRequestJoin(
+        new Packet_Client {
+          Id = Packet_ClientIdEnum.RequestJoin,
+          RequestJoin =
+              new Packet_ClientRequestJoin { Language = Lang.CurrentLocale }
+        },
+        client);
+    Server.HandleClientLoaded(
+        new Packet_Client { Id = Packet_ClientIdEnum.ClientLoaded }, client);
+    Server.HandlePlayerReady(
+        new Packet_Client { Id = Packet_ClientIdEnum.ClientPlaying }, client);
+    return player;
+  }
+
+  /// <summary>
+  /// Disconnects an online fake <see cref="ServerPlayer"/> using the same
+  /// sequence as <c>ServerMain.HandleClientPacket_mainthread</c> on a clean
+  /// <c>NetworkMessageType.Disconnect</c>: fires <c>PlayerLeave</c> and calls
+  /// <see cref="ServerMain.DisconnectPlayer"/> (firing <c>PlayerDisconnect</c>
+  /// and <see cref="ServerSystem.OnPlayerDisconnect"/>, despawning the player
+  /// entity, removing the client from <c>ServerMain.Clients</c>, and clearing
+  /// <c>player.Client</c>). Safe to call if the player is already offline.
+  /// </summary>
+  /// <param name="player">The player to disconnect.</param>
+  public void DisconnectPlayer(ServerPlayer player) {
+    ArgumentNullException.ThrowIfNull(player);
+    ConnectedClient client = player.Client;
+    if (client == null || !Server.Clients.ContainsKey(client.Id)) {
+      return;
+    }
+
+    Server.EventManager.TriggerPlayerLeave(player);
+    Server.DisconnectPlayer(client);
   }
 
   /// <summary>

@@ -1,6 +1,11 @@
 using System.Diagnostics;
 
+using Delightful.StoryTest.Extensions;
+
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
+using Vintagestory.Client;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest.Test;
@@ -120,5 +125,236 @@ public class TestServerTest {
       Assert.DoesNotContain(t => t.Name == "Relight",
                             server.Server.Serverthreads);
     }
+  }
+
+  [TestMethod]
+  public void
+  ConnectPlayerSpawnsEntityMarksPlayingAndUpdatesPositionOnRepeatCall() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    using TestServer server = new(options);
+    Vec3d startPos = new(4.5, 2.0, 4.5);
+    Vec3d movedPos = new(6.5, 2.0, 4.5);
+
+    ServerPlayer player =
+        server.ConnectPlayer("tester", "uid-tester", startPos);
+
+    Assert.AreEqual(EnumClientState.Playing, player.ConnectionState);
+    Assert.AreEqual("uid-tester",
+                    player.Entity.WatchedAttributes.GetString("playerUID"));
+    Assert.AreEqual(startPos.X, player.Entity.Pos.X, 1e-6);
+    Assert.AreEqual(startPos.Y, player.Entity.Pos.Y, 1e-6);
+    Assert.AreEqual(startPos.Z, player.Entity.Pos.Z, 1e-6);
+    Assert.IsNotNull(server.World.GetEntityById(player.Entity.EntityId));
+    Assert.AreSame(player, server.World.PlayerByUid("uid-tester"));
+    Assert.IsTrue(server.Server.Clients.ContainsKey(player.ClientId));
+
+    ConnectedClient client = server.Server.Clients[player.ClientId];
+    Assert.IsFalse(client.IsSinglePlayerClient);
+    server.Server.PlayerDataManager.GetOrCreateServerPlayerData("uid-tester",
+                                                                "tester");
+    Assert.AreNotEqual("admin", player.Role.Code);
+
+    ServerPlayer reconnected =
+        server.ConnectPlayer("tester", "uid-tester", movedPos);
+    Assert.AreSame(player, reconnected);
+    Assert.AreEqual(movedPos.X, player.Entity.Pos.X, 1e-6);
+    Assert.AreEqual(movedPos.Y, player.Entity.Pos.Y, 1e-6);
+    Assert.AreEqual(movedPos.Z, player.Entity.Pos.Z, 1e-6);
+  }
+
+  [TestMethod]
+  public void
+  MockNetConnectionAutoRepliesToServerPingsAndAvoidsTimeoutDisconnect() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    // Configure a 1-second ping timeout before connecting players so
+    // ServerSystemNotifyPing disconnects unresponsive clients quickly.
+    server.Server.Config.ClientConnectionTimeout = 1;
+
+    // Override ServerSystemNotifyPing's 1-second wall-clock Timer (which reads
+    // DateTime.UtcNow) so pings fire every 1 ms instead of waiting seconds in
+    // wall-clock time. Cap MaxDeltaTime to 1 ms too so each tick invokes
+    // PingTimerTick at most once.
+    Vintagestory.Server.Timer pingTimer =
+        server.GetServerSystem<ServerSystemNotifyPing>().PingTimer;
+    pingTimer.Interval = 0.001;
+    pingTimer.MaxDeltaTime = 0.001;
+
+    int healthyPingsReceived = 0;
+    bool pingSentToPacketReceived = false;
+    MockNetConnection healthyConn = new();
+    // Chain onto the default PingPacketReceived auto-reply handler to confirm
+    // real ServerSystemNotifyPing pings arrive there rather than
+    // PacketReceived.
+    healthyConn.PingPacketReceived +=
+        _ => healthyPingsReceived++;
+    healthyConn.PacketReceived += packet => {
+      if (packet.Id == Packet_ServerIdEnum.Ping) {
+        pingSentToPacketReceived = true;
+      }
+    };
+    ServerPlayer healthy = server.ConnectPlayer(
+        "healthy", "uid-healthy", new Vec3d(4.5, 2.0, 4.5), healthyConn);
+
+    // Clear PingPacketReceived on a control player to simulate a client that
+    // stops replying to pings.
+    MockNetConnection silentConn = new() { PingPacketReceived = null };
+    ServerPlayer silent = server.ConnectPlayer(
+        "silent", "uid-silent", new Vec3d(6.5, 2.0, 4.5), silentConn);
+
+    // ServerSystemNotifyPing paces PingTimerTick with its wall-clock Timer
+    // (overridden to 1 ms above) and compares client ping age against
+    // Server.totalUnpausedTime. Step simulated ticks until
+    // ServerSystemNotifyPing kicks the silent player.
+    Stopwatch wallClock = Stopwatch.StartNew();
+    while (silent.ConnectionState != EnumClientState.Offline &&
+           wallClock.Elapsed < TimeSpan.FromSeconds(5)) {
+      server.StepTicks(1, 250);
+      Thread.Sleep(2);
+    }
+
+    Assert.AreEqual(
+        EnumClientState.Offline, silent.ConnectionState,
+        "Expected ServerSystemNotifyPing to disconnect the silent client.");
+    Assert.IsFalse(server.Server.Clients.ContainsKey(silent.ClientId));
+    Assert.AreEqual(EnumClientState.Playing, healthy.ConnectionState);
+    Assert.IsTrue(server.Server.Clients.ContainsKey(healthy.ClientId));
+    Assert.IsGreaterThanOrEqualTo(2, healthyPingsReceived);
+    Assert.IsFalse(pingSentToPacketReceived);
+    Assert.IsEmpty(server.Logger.Errors,
+                   "Unexpected errors:\n" + server.Logger.FormatCapturedLogs());
+  }
+
+  [TestMethod]
+  public void ConnectDisconnectAndReconnectTriggerJoinAndLeaveEvents() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    List<string> events = [];
+    // Fires only on a player's very first join (when new player data is
+    // created).
+    server.Api.Event.PlayerCreate += p => events.Add($"Create:{p.PlayerUID}");
+    // Fires on every join (new or returning) while the client is still loading.
+    server.Api.Event.PlayerJoin += p => events.Add($"Join:{p.PlayerUID}");
+    // Fires after PlayerJoin once the client finishes loading and enters the
+    // playing state.
+    server.Api.Event.PlayerNowPlaying += p =>
+        events.Add($"NowPlaying:{p.PlayerUID}");
+    // Fires only when a player intentionally leaves the server (not on kicks or
+    // timeouts).
+    server.Api.Event.PlayerLeave += p => events.Add($"Leave:{p.PlayerUID}");
+    // Fires whenever a player disconnects for any reason (leave, kick, or
+    // timeout).
+    server.Api.Event.PlayerDisconnect += p =>
+        events.Add($"Disconnect:{p.PlayerUID}");
+
+    ServerPlayer first =
+        server.ConnectPlayer("tester", "uid-tester", new Vec3d(4.5, 2.0, 4.5));
+    int firstClientId = first.ClientId;
+    long firstEntityId = first.Entity.EntityId;
+    Assert.AreEqual(EnumClientState.Playing, first.ConnectionState);
+    Assert.AreSequenceEqual(
+        ["Join:uid-tester", "Create:uid-tester", "NowPlaying:uid-tester"],
+        events);
+    events.Clear();
+
+    server.DisconnectPlayer(first);
+    Assert.AreEqual(EnumClientState.Offline, first.ConnectionState);
+    Assert.IsFalse(server.Server.Clients.ContainsKey(firstClientId));
+    Assert.IsNull(server.World.GetEntityById(firstEntityId));
+    Assert.AreSequenceEqual(["Leave:uid-tester", "Disconnect:uid-tester"],
+                            events);
+    events.Clear();
+
+    ServerPlayer second =
+        server.ConnectPlayer("tester", "uid-tester", new Vec3d(6.5, 2.0, 4.5));
+    Assert.AreEqual(EnumClientState.Playing, second.ConnectionState);
+    Assert.AreEqual(6.5, second.Entity.Pos.X, 1e-6);
+    Assert.IsNotNull(server.World.GetEntityById(second.Entity.EntityId));
+    Assert.AreSame(second, server.World.PlayerByUid("uid-tester"));
+    Assert.AreSequenceEqual(["Join:uid-tester", "NowPlaying:uid-tester"],
+                            events);
+    Assert.IsEmpty(server.Logger.Errors,
+                   "Unexpected errors:\n" + server.Logger.FormatCapturedLogs());
+  }
+
+  [TestMethod]
+  public void
+  MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["log.json", "rock.json"];
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    Block oakLog =
+        server.World.GetBlock(new AssetLocation("game:log-placed-oak-ud"));
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Assert.IsNotNull(oakLog);
+    Assert.IsNotNull(granite);
+
+    // Step 1: Build a 2-log platform.
+    BlockPos standLogPos = new(4, 1, 4);
+    BlockPos targetLogPos = new(5, 1, 4);
+    BlockPos placePos = new(5, 2, 4);
+    server.World.BlockAccessor.SetBlock(oakLog.Id, standLogPos);
+    server.World.BlockAccessor.SetBlock(oakLog.Id, targetLogPos);
+
+    // Listen for the server's inventory update confirming the player received
+    // the granite block, then reply with a block-placement packet targeting the
+    // other log block.
+    bool sentPlacePacket = false;
+    MockNetConnection connection = null;
+    connection = new MockNetConnection((Packet_Server packet) => {
+      if (sentPlacePacket || packet.Id != Packet_ServerIdEnum.InventoryUpdate ||
+          packet.InventoryUpdate?.ItemStack?.ItemId != granite.Id) {
+        return;
+      }
+
+      sentPlacePacket = true;
+      BlockSelection placeSelection = new() {
+        Position = placePos,
+        Face = BlockFacing.UP,
+        HitPosition = new Vec3d(0.5, 1.0, 0.5),
+        DidOffset = true,
+      };
+      // Step 4: Reply with client-to-server block placement packet.
+      connection.SendToServer(
+          ClientPackets.BlockInteraction(placeSelection, 1, 0));
+    });
+
+    // Step 2: Connect the player standing on the first log block.
+    ServerPlayer player = server.ConnectPlayer(
+        "builder", "uid-builder", new Vec3d(4.5, 2.0, 4.5), connection);
+
+    // Step 3: Give the player a granite stone block.
+    Assert.IsTrue(
+        player.InventoryManager.TryGiveItemstack(new ItemStack(granite)));
+
+    // Run ticks so ServerSystemInventory sends InventoryUpdate, the callback
+    // replies with BlockInteraction, and ServerSystemBlockSimulation processes
+    // it through ServerMain.PacketParsingLoop.
+    server.StepTicks(4, 100);
+
+    // Step 5: Verify the granite stone was placed on the target log block.
+    Assert.IsTrue(sentPlacePacket,
+                  "Expected server to send InventoryUpdate for granite block.");
+    Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(placePos));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlock(new BlockPos(4, 2, 4)).Id);
+    Assert.AreEqual(oakLog, server.World.BlockAccessor.GetBlock(standLogPos));
+    Assert.AreEqual(oakLog, server.World.BlockAccessor.GetBlock(targetLogPos));
   }
 }

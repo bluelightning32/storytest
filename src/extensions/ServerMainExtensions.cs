@@ -91,5 +91,50 @@ public static class ServerMainExtensions {
                          BindingFlags.Instance | BindingFlags.NonPublic);
       methodInfo.Invoke(server, [runPhase]);
     }
+
+    /// <summary>
+    /// Invokes Vintage Story's private <c>ServerMain.HandleRequestJoin</c>
+    /// packet handler to initialize player metadata, notify
+    /// <see cref="ServerSystem.OnPlayerJoin"/>, fire <c>PlayerJoin</c> (and
+    /// <c>PlayerCreate</c> for new players), broadcast player data, and notify
+    /// <see cref="ServerSystem.OnPlayerJoinPost"/>.
+    /// </summary>
+    public void HandleRequestJoin(Packet_Client packet,
+                                  ConnectedClient client) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("HandleRequestJoin",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [packet, client]);
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's private <c>ServerMain.HandleClientLoaded</c>
+    /// packet handler to transition the client to
+    /// <see cref="EnumClientState.Connected"/> and fire
+    /// <c>PlayerNowPlaying</c>.
+    /// </summary>
+    public void HandleClientLoaded(Packet_Client packet,
+                                   ConnectedClient client) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("HandleClientLoaded",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [packet, client]);
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's private <c>ServerMain.HandlePlayerReady</c>
+    /// packet handler to transition the client to
+    /// <see cref="EnumClientState.Playing"/> and fire <c>PlayerReady</c>.
+    /// </summary>
+    public void HandlePlayerReady(Packet_Client packet,
+                                  ConnectedClient client) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("HandlePlayerReady",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [packet, client]);
+    }
   }
 }
