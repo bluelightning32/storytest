@@ -1,0 +1,72 @@
+<!-- Matches ModTemplate/ModTemplate.csproj from
+https://github.com/anegostudios/vsmodtemplate verbatim. The upstream template's
+CakeBuild/ project (and build.sh / build.ps1) are omitted here because Cake
+only packages release .zip archives and is not needed for StoryTest unit tests.
+
+Root element of an MSBuild project file. Sdk="Microsoft.NET.Sdk" brings in
+the standard defaults for building a .NET class library. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PropertyGroup holds key-value build settings (like variables). -->
+  <PropertyGroup>
+    <!-- .NET runtime version this mod targets (must match Vintage Story). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Omit the extra /net10.0 subfolder so outputs land directly under
+    OutputPath below. -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- Output folder for compiled mod files (relative to this .csproj).
+    $(Configuration) expands to Debug or Release. -->
+    <OutputPath>bin\$(Configuration)\Mods\mod</OutputPath>
+  </PropertyGroup>
+
+  <!-- ItemGroup for Vintage Story DLL references. $(VINTAGE_STORY) reads the
+  VINTAGE_STORY environment variable pointing to your game install. Setting
+  <Private>false</Private> avoids copying game DLLs into the mod output folder
+  (Vintage Story already provides them at runtime). -->
+  <ItemGroup>
+    <!-- Core Vintage Story API (Block, Item, ICoreServerAPI, etc.). -->
+    <Reference Include="VintagestoryAPI">
+      <!-- Path to the DLL inside your Vintage Story install. -->
+      <HintPath>$(VINTAGE_STORY)/VintagestoryAPI.dll</HintPath>
+      <!-- Do not copy into the mod output folder. -->
+      <Private>false</Private>
+    </Reference>
+    <!-- Built-in survival mod assemblies (included by upstream template). -->
+    <Reference Include="VSSurvivalMod">
+      <HintPath>$(VINTAGE_STORY)/Mods/VSSurvivalMod.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Built-in essentials mod assemblies. -->
+    <Reference Include="VSEssentials">
+      <HintPath>$(VINTAGE_STORY)/Mods/VSEssentials.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Built-in creative mod assemblies. -->
+    <Reference Include="VSCreativeMod">
+      <HintPath>$(VINTAGE_STORY)/Mods/VSCreativeMod.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- JSON library shipped with Vintage Story. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(VINTAGE_STORY)/Lib/Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- ItemGroup marking non-code mod files to copy into the output folder on
+  build. MSBuild also flows these <Content> items to referencing test projects,
+  so ExampleMod.Tests does not need a separate CopyModInfo target. -->
+  <ItemGroup>
+    <!-- Copy all files under assets/ recursively, keeping folder structure. -->
+    <Content Include="assets\**">
+      <!-- Only copy when the source file is newer than the destination. -->
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Copy modinfo.json beside ExampleMod.dll so Vintage Story's mod loader
+    discovers the mod automatically. -->
+    <Content Include="modinfo.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

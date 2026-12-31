@@ -1,0 +1,40 @@
+<!-- Root element of an MSBuild project file. Sdk="Microsoft.NET.Sdk" brings
+in the standard defaults for building a .NET class library (compiling all
+*.cs files in this folder into BareMod.dll). -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PropertyGroup holds key-value build settings (like variables). -->
+  <PropertyGroup>
+    <!-- .NET runtime version this mod targets (must match Vintage Story). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Default C# namespace prefix for files in this project. -->
+    <RootNamespace>BareMod</RootNamespace>
+  </PropertyGroup>
+
+  <!-- ItemGroup holds lists of files, packages, and assembly references. -->
+  <ItemGroup>
+    <!-- Reference links this mod against a precompiled DLL. $(VINTAGE_STORY)
+    reads the VINTAGE_STORY environment variable pointing to your game install. -->
+    <Reference Include="VintagestoryAPI">
+      <!-- Path to the DLL on disk. -->
+      <HintPath>$(VINTAGE_STORY)/VintagestoryAPI.dll</HintPath>
+      <!-- Do not copy VintagestoryAPI.dll into the mod's output folder; the
+      game already provides it when loading your mod. -->
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Target defines a custom build step. Running AfterTargets="Build" copies
+  resources/modinfo.json into the output directory so Vintage Story can load
+  this build output folder directly as an unzipped mod. Inputs/Outputs tell
+  MSBuild to skip the copy when modinfo.json has not changed. -->
+  <Target Name="CopyModInfo" AfterTargets="Build"
+          Inputs="../resources/modinfo.json"
+          Outputs="$(OutputPath)modinfo.json">
+    <!-- Copy transfers modinfo.json into $(OutputPath) only when newer. -->
+    <Copy SourceFiles="../resources/modinfo.json"
+          DestinationFiles="$(OutputPath)modinfo.json"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

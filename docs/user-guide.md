@@ -16,11 +16,14 @@ StoryTest bridges that gap by running real Vintage Story server code inside a st
 
 Before running StoryTest tests, set the `VINTAGE_STORY` environment variable to your local Vintage Story installation directory (the folder containing `VintagestoryAPI.dll` and `assets/`). StoryTest uses `VINTAGE_STORY` to load Vintage Story's libraries and base-game assets.
 
-### Adding StoryTest to a Mod Repository
+### Copy an Example Test Project
 
-StoryTest supports both common Vintage Story mod layouts. It works with [anegostudios/vsmodtemplate](https://github.com/anegostudios/vsmodtemplate), which uses Cake to package releases and copies `modinfo.json` and `assets/**` on build. It also works with bare MSBuild `.csproj` layouts such as Gourmand (`src/`, `resources/modinfo.json`, `resources/assets/`, and `test/`).
+The `examples/` directory in this repository contains two complete, runnable minimal mods with StoryTest test suites. Pick the example that matches your mod's project structure:
 
-To wire a test project into your mod repository, follow four steps:
+- **Official template layout ([examples/vsmodtemplate/](../examples/vsmodtemplate/))**: Matches [anegostudios/vsmodtemplate](https://github.com/anegostudios/vsmodtemplate)'s mod project layout (`ModTemplate/ModTemplate.csproj`), compiling to `bin/$(Configuration)/Mods/mod` and marking `modinfo.json` and `assets/**` as `<Content CopyToOutputDirectory="PreserveNewest" />`. It omits `CakeBuild/` (and `build.sh` / `build.ps1`) because Cake only handles release `.zip` packaging and is not needed for StoryTest unit tests. Copy [ExampleMod.Tests/](../examples/vsmodtemplate/ExampleMod.Tests/) beside your mod project folder.
+- **Bare `.csproj` layout ([examples/bare-csproj/](../examples/bare-csproj/))**: Uses MSBuild directly without Cake (matching repositories like Gourmand, with `src/`, `resources/modinfo.json`, `resources/assets/`, and `test/`). Copy [test/](../examples/bare-csproj/test/) beside your `src/` folder.
+
+After copying the matching test project into your mod repository, follow four steps:
 
 1. **Add StoryTest to your repository**: StoryTest is not currently available on NuGet, so include its source directly in your repository—for example, as a git submodule:
 
@@ -30,21 +33,23 @@ To wire a test project into your mod repository, follow four steps:
 
    You can also clone or copy the StoryTest repository into a sibling folder if you do not use git submodules.
 
-2. **Create a test `.csproj` referencing your mod and StoryTest**: Add `<ProjectReference>` entries pointing to your mod's `.csproj` and `storytest/src/storytest.csproj`, plus `<UseVSTest>true</UseVSTest>` if you use `MSTest.Sdk` on .NET 10.
+2. **Update the `<ProjectReference>` paths in the copied test `.csproj`**: Replace the placeholder mod and StoryTest paths so they point to your mod's `.csproj` and `storytest/src/storytest.csproj`.
 
-   For `vsmodtemplate` (`MyMod.Tests/MyMod.Tests.csproj`):
+   For `vsmodtemplate` (`ExampleMod.Tests/ExampleMod.Tests.csproj`):
 
    ```xml
    <ItemGroup>
+     <!-- Update these two paths to match your mod project and StoryTest folder. -->
      <ProjectReference Include="../MyMod/MyMod.csproj" />
      <ProjectReference Include="../storytest/src/storytest.csproj" />
    </ItemGroup>
    ```
 
-   For a bare `.csproj` layout (`test/MyMod.Tests.csproj`) where `modinfo.json` lives in `resources/`, also copy `modinfo.json` into the test output folder after build:
+   For bare `.csproj` (`test/BareMod.Tests.csproj`), also check that the `CopyModInfo` target points to your `modinfo.json`:
 
    ```xml
    <ItemGroup>
+     <!-- Update these two paths to match your mod project and StoryTest folder. -->
      <ProjectReference Include="../src/MyMod.csproj" />
      <ProjectReference Include="../storytest/src/storytest.csproj" />
    </ItemGroup>
@@ -77,11 +82,29 @@ To wire a test project into your mod repository, follow four steps:
 
    - For a classic `.sln` file in Visual Studio, right-click the solution in Solution Explorer and choose **Add > Existing Project** (see Microsoft's [Solution Explorer Add menu guide](https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer#the-add-menu)).
 
-4. **Run `dotnet test`**: Run `dotnet test` from your solution directory to build and execute your tests.
+4. **Run `dotnet test`**: Run `dotnet test` from your solution directory to build and execute the copied example tests.
 
-### How the Test Project Works
+   Expected output for the `vsmodtemplate` example (`examples/vsmodtemplate/`):
 
-Four pieces make either project layout work automatically:
+   ```text
+   Starting test execution, please wait...
+   A total of 1 test files matched the specified pattern.
+
+   Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3, Duration: 1 s - ExampleMod.Tests.dll (net10.0)
+   ```
+
+   Expected output for the bare `.csproj` example (`examples/bare-csproj/`):
+
+   ```text
+   Starting test execution, please wait...
+   A total of 1 test files matched the specified pattern.
+
+   Passed!  - Failed:     0, Passed:     3, Skipped:     0, Total:     3, Duration: 1 s - BareMod.Tests.dll (net10.0)
+   ```
+
+### How the Minimal Test Project Works
+
+Inspect [ExampleMod.Tests.csproj](../examples/vsmodtemplate/ExampleMod.Tests/ExampleMod.Tests.csproj) or [BareMod.Tests.csproj](../examples/bare-csproj/test/BareMod.Tests.csproj) to see the full project file. Four pieces make either setup work automatically:
 
 - **Mod code discovery (`modinfo.json`)**: Vintage Story's mod loader recognizes a folder as a code mod only when `modinfo.json` sits beside its compiled DLL. Because `vsmodtemplate` marks `modinfo.json` as `<Content CopyToOutputDirectory="PreserveNewest" />`, MSBuild copies it into the test output folder automatically. In a bare `.csproj` layout, the test project copies `resources/modinfo.json` using the `CopyModInfo` target.
 - **Automatic discovery of your mod's own assets**: StoryTest searches upward from the test assembly for your mod's `assets/` directory (supporting both `vsmodtemplate` and `resources/assets/` layouts, as verified in [FindsAssetsInGourmandLayout](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout)). Every block, item, recipe, shape, and texture belonging to your mod loads automatically without allowlisting.
@@ -90,30 +113,33 @@ Four pieces make either project layout work automatically:
 
 ### A First Unit Test
 
-The test class below checks JSON syntax across your mod's files, verifies that your `ModSystem` and custom item load, and then places a vanilla granite block in an in-memory chunk:
+The example test class below (from [ExampleModTests.cs](../examples/vsmodtemplate/ExampleMod.Tests/ExampleModTests.cs)) exercises Tiers 0, 1, and 2. It validates mod JSON syntax without starting Vintage Story, verifies your `ModSystem` and custom item load, and places a vanilla block in an in-memory world:
 
 ```csharp
 using Delightful.StoryTest;
 
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 
-namespace MyMod.Tests;
+namespace ExampleMod.Tests;
 
 // [TestClass] and [TestMethod] are MSTest attributes that mark test classes
 // and methods for the test runner. StoryTest works with any .NET test
 // framework, so you can replace these with xUnit ([Fact]) or NUnit
 // ([TestFixture] / [Test]) equivalents.
 [TestClass]
-public class MyModTests {
+public class ExampleModTests {
   [TestMethod]
   public void ModJsonFilesAreValid() {
-    // Tier 0 parses every *.json file in your mod's assets/ (plus
-    // modinfo.json) to check JSON syntax and reject trailing non-comment text,
-    // without starting Vintage Story. It does not check Vintage Story schemas
-    // or asset references; use Tier 1+ tests for those.
-    int count = new ServerOptions().ValidateJsonFiles();
-    Assert.IsGreaterThan(0, count);
+    // Tier 0 validates every *.json file in your mod's assets/ folder (plus
+    // modinfo.json) without starting Vintage Story. It checks for valid JSON
+    // syntax and rejects unexpected trailing text, while allowing Vintage
+    // Story's // and /* */ comments. Block and item semantics are checked when
+    // Vintage Story loads in Tier 1+.
+    int validated = new ServerOptions().ValidateJsonFiles();
+    Assert.IsGreaterThan(0, validated);
   }
 
   [TestMethod]
@@ -124,12 +150,13 @@ public class MyModTests {
     using TestServer server = new(options);
 
     // Retrieve the mod's ModSystem through the standard ICoreServerAPI.
-    MyModSystem modSystem =
-        server.Api.ModLoader.GetModSystem<MyModSystem>();
+    ExampleModSystem modSystem =
+        server.Api.ModLoader.GetModSystem<ExampleModSystem>();
     Assert.IsNotNull(modSystem);
+    Assert.IsTrue(modSystem.StartedOnServer);
 
     // Mod assets load automatically without being listed in ServerOptions.
-    Item coin = server.World.GetItem(new AssetLocation("mymod:luckycoin"));
+    Item coin = server.World.GetItem(new AssetLocation("examplemod:luckycoin"));
     Assert.IsNotNull(coin);
     Assert.AreEqual(64, coin.MaxStackSize);
   }
@@ -152,10 +179,12 @@ public class MyModTests {
     // StoryTest helper: run the queued chunk load immediately on this thread.
     server.LoadChunksInline();
 
-    Block granite = server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    ExampleModSystem modSystem =
+        server.Api.ModLoader.GetModSystem<ExampleModSystem>();
     BlockPos pos = new(1, 1, 1);
-    server.World.BlockAccessor.SetBlock(granite.Id, pos);
-    Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
+    Block placed = modSystem.PlaceGranite(server.World, pos);
+
+    Assert.AreEqual(new AssetLocation("game:rock-granite"), placed.Code);
   }
 }
 ```
@@ -168,7 +197,7 @@ Starting Vintage Story features a test never uses slows down the test suite with
 
 | Tier | How to Start | Warm Speed (Cold First Run) | What Is Available | Best For |
 | --- | --- | --- | --- | --- |
-| **0 — JSON & asset paths only** | `new ServerOptions().ValidateJsonFiles()` or `ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders plus built-in JSON syntax validation (without starting Vintage Story) | [Validating mod JSON syntax](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=ValidateJsonFilesAcceptsValidJsonAndRejectsSyntaxErrors) and [discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout). |
+| **0 — JSON & asset paths only** | `new ServerOptions().ValidateJsonFiles()` or `ResolvePaths()` | < 5 ms | Auto-discovered paths to your mod's `assets/` folders plus built-in JSON syntax validation (without starting Vintage Story) | [Validating mod JSON syntax](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=ValidateJsonFilesAcceptsValidJsonAndRejectsSyntaxErrors) (like `ModJsonFilesAreValid` above) and [discovering mod asset folders](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerOptionsTest.cs&q=FindsAssetsInGourmandLayout). |
 | **1 — Assets & mod systems** | `ServerOptions.AssetsOnly()` | ~0.1 s (~0.7 s cold) | Mod code (`ModSystem`s), all mod assets, allowlisted base-game assets, resolved drops and recipes, calendar, zero background threads | Verifying `ModSystem` startup and custom items (like `LoadsModSystemAndCustomItem` above), [block drops and properties](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=AssetsOnlyTierBootsCleanlyWithZeroThreadsAndZeroErrors), [filtered vanilla items](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=VSItemsFiltered), and [cooking recipes and character classes](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=CharacterSystemAndColorMapsAndCookingRecipesLoad). |
 | **2 — Empty in-memory world** | `ServerOptions.EmptyWorld()` | ~0.15 s (~0.9 s cold) | Tier 1 plus an in-memory world, chunk loading/saving, chat commands, entities, physics, inventories, and runtime world systems | [Block placement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=GetSetBlockAt), [chunk save/reload persistence](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/BlockAccess.cs&q=ReloadChunk), [chat commands](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerSystemsTest.cs&q=ServerSystemCommandsExecutesTimeAndSetBlock), [entity physics and inventories](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerSystemsTest.cs&q=ServerSystemEntitySimulationAndPhysicsMoveSpawnedItemEntity), [creature AI hunting and combat](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=WolfCatchesAndKillsHareInFencedPen), [enclosed room checks](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=RoomRegistryDetectsEnclosedRoomAndOpening), [pathfinding](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=PathfindSystemAndPathfindingAsyncFindPathOverFloor), and [block reinforcement](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=BlockReinforcementAddsAndConsumesStrength). |
 | **3 — Filtered superflat world** | `ServerOptions.SuperflatWorld(false)` | ~0.6–0.7 s (~2.0 s cold) | Tier 2 plus all 125 built-in `ModSystem`s (including `VSCreativeMod` and worldgen systems) with minimal allowlisted block, item, and worldgen files generating real creative superflat ground | [Superflat terrain tests](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=SuperflatWorldFilteredTierGeneratesTerrainWithAllSubsystems) needing claystone, soil, and grass layers or all built-in subsystems without loading all vanilla assets. |
@@ -482,13 +511,13 @@ When the run finishes, `dotnet test` prints the path to the generated `coverage.
 
 ### Reading the Coverage Report
 
-`coverage.cobertura.xml` breaks coverage down by assembly (`<package>`), class (`<class>`), method (`<method>`), and source line (`<line>`):
+`coverage.cobertura.xml` breaks coverage down by assembly (`<package>`), class (`<class>`), method (`<method>`), and source line (`<line>`). Here is an excerpt from running Coverlet on [examples/vsmodtemplate/](../examples/vsmodtemplate/):
 
 ```xml
-<package name="MyMod" line-rate="1" branch-rate="1" complexity="3">
+<package name="ExampleMod" line-rate="1" branch-rate="1" complexity="3">
   <classes>
-    <class name="MyMod.MyModSystem"
-           filename=".../MyMod/MyModSystem.cs"
+    <class name="ExampleMod.ExampleModSystem"
+           filename=".../ExampleMod/ExampleModSystem.cs"
            line-rate="1" branch-rate="1" complexity="3">
       <methods>
         <method name="PlaceGranite" line-rate="1" branch-rate="1">
@@ -605,7 +634,7 @@ using TestServer server = new(options);
 
   You will also see `Mods, sorted by dependency: game, survival` without your mod's `modid`.
 
-Check your test project's build output directory on disk (for example, `MyMod.Tests/bin/Debug/net10.0/` or `test/bin/Debug/net10.0/`) and verify that **both** `modinfo.json` and your compiled mod DLL (`MyMod.dll`) are present side by side. If `modinfo.json` is missing, ensure your mod project marks `<Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />` (as in `vsmodtemplate`) or add the `CopyModInfo` `<Target>` shown in Section 2.
+Check your test project's build output directory on disk (for example, `MyMod.Tests/bin/Debug/net10.0/` or `test/bin/Debug/net10.0/`) and verify that **both** `modinfo.json` and your compiled mod DLL (`MyMod.dll`) are present side by side. If `modinfo.json` is missing, ensure your mod project marks `<Content Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />` (as in `vsmodtemplate`) or add the `CopyModInfo` `<Target>` shown in [BareMod.Tests.csproj](../examples/bare-csproj/test/BareMod.Tests.csproj).
 
 ### Missing or Invalid `VINTAGE_STORY` Environment Variable
 
@@ -646,6 +675,6 @@ If a test depends on many base-game files, switch to `ServerOptions.SuperflatWor
 ### `dotnet test` Fails With a Microsoft.Testing.Platform Error on .NET 10
 
 - **Symptom**: Running `dotnet test` on a project using `MSTest.Sdk` fails with `Testing with VSTest target is no longer supported by Microsoft.Testing.Platform on .NET 10 SDK and later`.
-- **Fix**: Add `<UseVSTest>true</UseVSTest>` inside `<PropertyGroup>` in your test `.csproj`.
+- **Fix**: Add `<UseVSTest>true</UseVSTest>` inside `<PropertyGroup>` in your test `.csproj` (as shown in both `examples/` projects).
 
 `MSTest.Sdk` 4.x defaults to Microsoft's newer Microsoft.Testing.Platform (MTP) runner, whereas .NET 10's `dotnet test` defaults to the classic VSTest runner unless you opt into MTP in a `global.json` file. Setting `<UseVSTest>true</UseVSTest>` tells `MSTest.Sdk` to run through VSTest instead, so `dotnet test`, Coverlet, and IDE test explorers all work out of the box without a `global.json`.

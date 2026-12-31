@@ -1,0 +1,58 @@
+<!-- Root element of an MSBuild test project file. Sdk="MSTest.Sdk/4.5.3"
+brings in MSTest, the .NET test runner, and default test project settings.
+Replace this SDK (or swap in xUnit/NUnit packages) if your mod uses a
+different test framework. -->
+<Project Sdk="MSTest.Sdk/4.5.3">
+
+  <!-- PropertyGroup holds key-value build settings (like variables). -->
+  <PropertyGroup>
+    <!-- .NET runtime version this test project targets (must match your mod
+    and StoryTest). -->
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Marks this project as a unit test project so `dotnet test` and IDE
+    test explorers discover and run tests in it. -->
+    <IsTestProject>true</IsTestProject>
+    <!-- Use the classic VSTest runner instead of Microsoft.Testing.Platform
+    (MTP) so `dotnet test` works on .NET 10 without a global.json setting and
+    stays compatible with IDE test explorers and Coverlet. -->
+    <UseVSTest>true</UseVSTest>
+  </PropertyGroup>
+
+  <!-- ItemGroup for external DLL references needed directly by the tests. -->
+  <ItemGroup>
+    <!-- Reference Vintage Story's API DLL so test code can use types like
+    Block, Item, AssetLocation, and BlockPos. $(VINTAGE_STORY) reads the
+    VINTAGE_STORY environment variable. Unlike BareMod.csproj,
+    `<Private>false</Private>` is omitted here so DLLs are copied into the test
+    output folder (needed for Coverlet and standalone test execution). -->
+    <Reference Include="VintagestoryAPI">
+      <!-- Path to VintagestoryAPI.dll inside your Vintage Story install. -->
+      <HintPath>$(VINTAGE_STORY)/VintagestoryAPI.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <!-- ItemGroup for sibling C# projects built alongside this test project. -->
+  <ItemGroup>
+    <!-- ProjectReference builds and references your mod project. Update this
+    path to point to your mod's .csproj file. -->
+    <ProjectReference Include="../src/BareMod.csproj" />
+    <!-- ProjectReference builds and references StoryTest. Update this path
+    to wherever StoryTest is located in your repo (for example,
+    ../storytest/src/storytest.csproj). -->
+    <ProjectReference Include="../../../src/storytest.csproj" />
+  </ItemGroup>
+
+  <!-- Target defines a custom build step that runs after compilation. It
+  copies modinfo.json beside BareMod.dll in the test output directory so
+  Vintage Story's mod loader discovers and loads your mod during tests.
+  Inputs/Outputs skip the copy when modinfo.json is unchanged. -->
+  <Target Name="CopyModInfo" AfterTargets="Build"
+          Inputs="../resources/modinfo.json"
+          Outputs="$(OutputPath)modinfo.json">
+    <!-- Copy transfers modinfo.json into $(OutputPath) only when newer. -->
+    <Copy SourceFiles="../resources/modinfo.json"
+          DestinationFiles="$(OutputPath)modinfo.json"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

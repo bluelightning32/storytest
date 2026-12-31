@@ -1,0 +1,8 @@
+<Project>
+  <!-- Disable Central Package Management inherited from the parent storytest
+  repository so the example projects stay self-contained when copied into a
+  standalone mod repository. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

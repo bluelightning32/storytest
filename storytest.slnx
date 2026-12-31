@@ -1,4 +1,10 @@
 <Solution>
   <Project Path="src/storytest.csproj" />
   <Project Path="test/test.csproj" />
+  <Folder Name="/examples/">
+    <Project Path="examples/vsmodtemplate/ExampleMod/ExampleMod.csproj" />
+    <Project Path="examples/vsmodtemplate/ExampleMod.Tests/ExampleMod.Tests.csproj" />
+    <Project Path="examples/bare-csproj/src/BareMod.csproj" />
+    <Project Path="examples/bare-csproj/test/BareMod.Tests.csproj" />
+  </Folder>
 </Solution>

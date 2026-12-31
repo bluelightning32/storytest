@@ -1,0 +1,13 @@
+{
+  "type": "code",
+  "modid": "examplemod",
+  "name": "Example Template Mod",
+  "authors": [
+    "StoryTest"
+  ],
+  "description": "Minimal vsmodtemplate mod tested with StoryTest",
+  "version": "1.0.0",
+  "dependencies": {
+    "game": ""
+  }
+}

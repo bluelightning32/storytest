@@ -5,7 +5,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 ## Documentation by Audience
 
 - **Deciding whether to use StoryTest**: Stay on this page for capabilities, trade-offs, measured benchmarks, and comparisons against Atlas and VinTest.
-- **Writing tests with StoryTest**: Read the [User Guide](docs/user-guide.md) for project setup, asset allowlists, subset tiers, chunk helpers, and code coverage.
+- **Writing tests with StoryTest**: Read the [User Guide](docs/user-guide.md) for project setup, asset allowlists, subset tiers, chunk helpers, and examples.
 - **Maintaining or extending StoryTest**: Read [Internal Architecture & Fake Subsystems](docs/architecture.md).
 
 ---
@@ -123,6 +123,9 @@ Inspecting both frameworks alongside real mod test suites highlights capabilitie
 
 ## Next Steps
 
-Start with the [User Guide](docs/user-guide.md) to set up a mod test project and write your first unit test.
+Start with the [User Guide](docs/user-guide.md) and the two runnable minimal example mods in `examples/`:
 
-For real-world setups, inspect the repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390), [Haven](https://mods.vintagestory.at/haven), and [Lambda](https://mods.vintagestory.at/lambda) ModDB pages, or browse StoryTest's own self-tests in `test/`.
+- [examples/vsmodtemplate/](examples/vsmodtemplate/) — minimal mod and StoryTest test project matching [anegostudios/vsmodtemplate](https://github.com/anegostudios/vsmodtemplate)'s mod project layout (omitting `CakeBuild/`, which only packages release `.zip` archives).
+- [examples/bare-csproj/](examples/bare-csproj/) — minimal mod and StoryTest test project using plain MSBuild `.csproj` files.
+
+For larger real-world setups, inspect the repositories linked from the [Gourmand](https://mods.vintagestory.at/show/mod/14390), [Haven](https://mods.vintagestory.at/haven), and [Lambda](https://mods.vintagestory.at/lambda) ModDB pages, or browse StoryTest's own self-tests in `test/`.

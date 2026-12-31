@@ -1,0 +1,13 @@
+{
+  "type": "code",
+  "modid": "baremod",
+  "name": "Bare Csproj Example Mod",
+  "authors": [
+    "StoryTest"
+  ],
+  "description": "Minimal bare-csproj mod tested with StoryTest",
+  "version": "1.0.0",
+  "dependencies": {
+    "game": ""
+  }
+}
