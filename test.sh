@@ -1,23 +1,111 @@
 #!/bin/bash
 # Runs the unit test suite, forwarding any extra arguments (e.g., --filter ...)
-# to `dotnet test`. Works both normally and inside sandboxes with a read-only $HOME.
+# to `dotnet test`. Supports --max-tier <N> (or --max-tier=<N>) to skip tests
+# requiring a higher StoryTest tier via STORYTEST_MAX_TIER. Works both normally
+# and inside sandboxes with a read-only $HOME.
 
 # Exit immediately if a command fails (-e), if an unset variable is referenced (-u),
 # or if any command in a pipeline fails (-o pipefail).
 set -euo pipefail
+
+# Make unmatched globs expand to an empty list instead of keeping the literal
+# pattern (safe script-wide since all other globs here are quoted or `case`
+# patterns).
+shopt -s nullglob
 
 # Resolve the repository root directory containing this script as an absolute path.
 # Unlike `readlink -f`, `cd && pwd` keeps the logical path (preserving symlinks
 # rather than resolving them to their physical targets) and works on macOS too.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options] [dotnet-test-args...]
+
+Runs the unit test suite via \`dotnet test\`, forwarding any extra arguments
+(such as --filter or --no-build) directly to \`dotnet test\`. Defaults to
+\`--logger:"console;verbosity=normal"\` (suppressing stack traces on skipped
+tests) unless you pass your own \`-l\` or \`--logger\` argument, such as
+\`--logger:"console;verbosity=detailed"\`. Works both normally and inside
+sandboxes with a read-only \$HOME.
+
+Options:
+  --max-tier <N>, --max-tier=<N>
+      Set STORYTEST_MAX_TIER=<N> for the test run so StoryTest tests requiring
+      a higher tier (for example, --max-tier 2 skips Tiers 3-5) exit before
+      booting Vintage Story and are reported as Skipped.
+  -h, --help
+      Show this help message and exit.
+
+Environment variables:
+  VINTAGE_STORY       Required path to the Vintage Story install directory.
+  STORYTEST_MAX_TIER  Optional integer tier limit (overridden by --max-tier).
+
+Run \`dotnet test --help\` for the full list of forwarded dotnet test options.
+EOF
+}
+
+# Parse StoryTest-specific flags before checking .slnx or VINTAGE_STORY so
+# --help works anywhere.
+DOTNET_ARGS=()
+HAS_LOGGER=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --max-tier)
+      if [ "$#" -lt 2 ]; then
+        echo "Error: --max-tier requires an integer argument (e.g., --max-tier 2)." >&2
+        exit 1
+      fi
+      MAX_TIER="$2"
+      shift 2
+      if [[ ! "$MAX_TIER" =~ ^-?[0-9]+$ ]]; then
+        echo "Error: --max-tier expects an integer (got '$MAX_TIER')." >&2
+        exit 1
+      fi
+      DOTNET_ARGS+=("-e" "STORYTEST_MAX_TIER=$MAX_TIER")
+      ;;
+    --max-tier=*)
+      MAX_TIER="${1#--max-tier=}"
+      shift
+      if [[ ! "$MAX_TIER" =~ ^-?[0-9]+$ ]]; then
+        echo "Error: --max-tier expects an integer (got '$MAX_TIER')." >&2
+        exit 1
+      fi
+      DOTNET_ARGS+=("-e" "STORYTEST_MAX_TIER=$MAX_TIER")
+      ;;
+    -l|--logger|-l:*|-l=*|--logger:*|--logger=*)
+      HAS_LOGGER=true
+      DOTNET_ARGS+=("$1")
+      shift
+      ;;
+    --)
+      DOTNET_ARGS+=("$@")
+      break
+      ;;
+    *)
+      DOTNET_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+# Default to normal console verbosity (skips stack traces on skipped tests)
+# unless the caller passed their own -l / --logger argument. Prepend so it
+# stays before any `-- <RunSettings...>` separator or `@response.rsp` file.
+# `${DOTNET_ARGS[@]+"${DOTNET_ARGS[@]}"}` expands to nothing when the array
+# is empty and preserves per-argument quoting when non-empty; this avoids an
+# unbound-variable error under `set -u` on Bash < 4.4 (e.g., macOS Bash 3.2).
+if [ "$HAS_LOGGER" = false ]; then
+  DOTNET_ARGS=("--logger:console;verbosity=normal" ${DOTNET_ARGS[@]+"${DOTNET_ARGS[@]}"})
+fi
+
 # Find the single .slnx solution file in the repository root so this script can
 # be reused across different mod repositories without hardcoding the filename.
-# `shopt -s nullglob` makes unmatched globs expand to an empty array instead of
-# keeping the literal "*.slnx" pattern as a 1-element array.
-shopt -s nullglob
 SLNX_FILES=("$ROOT"/*.slnx)
-shopt -u nullglob
 if [ "${#SLNX_FILES[@]}" -ne 1 ]; then
   echo "Error: expected exactly one .slnx file in $ROOT, found ${#SLNX_FILES[@]}." >&2
   exit 1
@@ -92,7 +180,7 @@ if [ ! -w "$HOME" ]; then
   # the console and capture the exit code so that on failure we can check for
   # missing or outdated NuGet restore state below.
   EXIT_CODE=0
-  dotnet test "$SLNX" -c Debug --no-restore --logger:"console;verbosity=detailed" "$@" || EXIT_CODE=$?
+  dotnet test "$SLNX" -c Debug --no-restore "${DOTNET_ARGS[@]}" || EXIT_CODE=$?
 
   if [ "$EXIT_CODE" -ne 0 ]; then
     # `dotnet test` returns exit code 1 for any failure (test, build, or restore),
@@ -100,9 +188,7 @@ if [ ! -w "$HOME" ]; then
     #   1. The NuGet package cache directory is missing or empty.
     #   2. Any project in the .slnx file is missing its obj/project.assets.json.
     needs_restore=false
-    shopt -s nullglob
     cached_pkgs=("$NUGET_PACKAGES"/*)
-    shopt -u nullglob
 
     if [ ! -d "$NUGET_PACKAGES" ] || [ "${#cached_pkgs[@]}" -eq 0 ]; then
       needs_restore=true
@@ -124,5 +210,5 @@ if [ ! -w "$HOME" ]; then
   fi
   exit "$EXIT_CODE"
 else
-  exec dotnet test "$SLNX" -c Debug --logger:"console;verbosity=detailed" "$@"
+  exec dotnet test "$SLNX" -c Debug "${DOTNET_ARGS[@]}"
 fi

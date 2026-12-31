@@ -67,6 +67,16 @@ public class TestServer : IDisposable {
   /// <see cref="ServerSystem"/>.
   /// </summary>
   public TestServer(ServerOptions options) {
+    ArgumentNullException.ThrowIfNull(options);
+    if (options.Tier > ServerOptions.MaxTier) {
+      string reason = $"Skipped: test requires Tier {options.Tier} " +
+                      $"(max tier is {ServerOptions.MaxTier}).";
+      options.SkipHandler(reason);
+      throw new InvalidOperationException(
+          "ServerOptions.SkipHandler returned without throwing a test-skip " +
+          $"exception ({reason}).");
+    }
+
     Options = options;
     string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
 

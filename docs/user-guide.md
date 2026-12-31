@@ -204,6 +204,37 @@ Starting Vintage Story features a test never uses slows down the test suite with
 | **4 — Unfiltered superflat world** | `ServerOptions.SuperflatWorld(true)` | ~6 s (~12 s cold) | Everything in Tier 3 plus all base-game blocks, items, entities, recipes, creative superflat terrain, and asset-manager `Lang.Load` localization | [Full-vanilla superflat tests](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=SuperflatWorldUnfilteredTierBootsWithZeroErrorsAndSuperflat) needing unmodified crafting graphs, mod/patched localization files, or creative superflat grass layers without allowlists. |
 | **5 — Standard survival world** | `ServerOptions.StandardWorld(seed)` | ~14 s (~23 s cold) | Everything in Tier 4 plus `"standard"` survival terrain world generation seeded deterministically with `seed` | [Standard survival terrain tests](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ServerTiersTest.cs&q=StandardWorldTierGeneratesSeededTerrainAtOrAboveSeaLevel) needing seeded natural terrain. |
 
+### Skipping Expensive Tiers (`--max-tier` / `STORYTEST_MAX_TIER`)
+
+Every `ServerOptions` preset sets `ServerOptions.Tier` (1 for `AssetsOnly()`, 2 for `EmptyWorld()` / `new ServerOptions()`, 3 for `SuperflatWorld(false)`, 4 for `SuperflatWorld(true)`, and 5 for `StandardWorld(seed)`). During fast local edits you can skip higher-tier tests before Vintage Story boots so they still appear as **Skipped** in test reports:
+
+```bash
+# Directly via dotnet test
+dotnet test --no-build -c Debug -e STORYTEST_MAX_TIER=2
+```
+
+If you want a `--max-tier` shortcut (plus automatic read-only `$HOME` sandbox support), copy StoryTest's [test.sh](../test.sh) into the root of a repository that contains a single `.slnx` file—for example, `cp storytest/test.sh ./test.sh` when StoryTest is a git submodule—and run:
+
+```bash
+./test.sh --max-tier 2
+```
+
+With default `dotnet test` verbosity, skipped tests are listed individually and counted in the summary line:
+
+```text
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+  Skipped SuperflatWorldUnfilteredTierBootsWithZeroErrorsAndSuperflat [5 ms]
+  Skipped SuperflatWorldFilteredTierGeneratesTerrainWithAllSubsystems [< 1 ms]
+  Skipped StandardWorldTierGeneratesSeededTerrainAtOrAboveSeaLevel [< 1 ms]
+
+Passed!  - Failed:     0, Passed:    62, Skipped:     3, Total:    65, Duration: 13 s - Delightful.StoryTest.Tests.dll (net10.0)
+```
+
+In code, `ServerOptions.MaxTier` is initialized once from `STORYTEST_MAX_TIER` (defaulting to `int.MaxValue`, meaning no limit) when `ServerOptions` is first accessed. Assign `ServerOptions.MaxTier` (for example, in `[AssemblyInitialize]`) to override the environment value for the process.
+
+Each .NET test framework requires its own skip mechanism so skipped tests are reported as **Skipped** instead of **Failed** or silently **Passed**. StoryTest detects MSTest (`Assert.Inconclusive`), NUnit (`Assert.Ignore`), TUnit (`Skip.Test`), and xUnit v3 (`$XunitDynamicSkip$`) at runtime so skipping works automatically across those runners without requiring extra NuGet packages or per-test configuration. For xUnit v2 (which has no built-in dynamic skip exception) or custom runners, assign `options.SkipHandler` on the `ServerOptions` instance—for example, to call `Xunit.SkippableFact`'s `Skip.If(true, reason)`. See [TierSkippingTest.cs](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TierSkippingTest.cs) for examples.
+
 For full launch/teardown benchmark ranges and methodology, see [architecture.md](architecture.md#measured-cold-vs-warm-startup-timings).
 
 ### Sharing vs. Isolating `TestServer` Instances

@@ -22,6 +22,56 @@ namespace Delightful.StoryTest;
 
 public class ServerOptions {
   /// <summary>
+  /// Environment variable read once when <see cref="ServerOptions"/> is first
+  /// accessed to initialize <see cref="MaxTier"/> (for example,
+  /// <c>STORYTEST_MAX_TIER=2</c>).
+  /// </summary>
+  public const string MaxTierEnvironmentVariable = "STORYTEST_MAX_TIER";
+
+  /// <summary>
+  /// In-process maximum tier limit. Initialized from
+  /// <see cref="MaxTierEnvironmentVariable"/> (defaulting to
+  /// <see cref="int.MaxValue"/>, meaning no limit) when
+  /// <see cref="ServerOptions"/> is first accessed, and can be overridden later
+  /// in code. Any <see cref="TestServer"/> started with <see cref="Tier"/>
+  /// greater than this value invokes <see cref="SkipHandler"/> before booting
+  /// Vintage Story.
+  /// </summary>
+  public static int MaxTier { get; set; }
+
+  /// <summary>
+  /// Callback invoked with the skip reason when <see cref="Tier"/> exceeds
+  /// <see cref="MaxTier"/>. The callback must throw the active test
+  /// framework's skip exception. Defaults to StoryTest's built-in handler,
+  /// which detects MSTest, NUnit, TUnit, or xUnit v3 at runtime.
+  /// </summary>
+  /// <exception cref="ArgumentNullException">Thrown when set to
+  /// <c>null</c>.</exception>
+  public Action<string> SkipHandler {
+  get;
+    set {
+      ArgumentNullException.ThrowIfNull(value);
+      field = value;
+    }
+  } = TestSkipper.Skip;
+
+  /// <summary>
+  /// StoryTest subset tier required by this server configuration. Defaults to
+  /// 2 to match <see cref="EmptyWorld"/> (<c>new ServerOptions()</c>). The
+  /// other static preset factory methods assign their tier when constructing
+  /// the options object: 1 in <see cref="AssetsOnly"/>, 3 in
+  /// <see cref="SuperflatWorld"/>(<c>false</c>), 4 in
+  /// <see cref="SuperflatWorld"/>(<c>true</c>), and 5 in
+  /// <see cref="StandardWorld"/>.
+  /// </summary>
+  public int Tier { get; private set; } = 2;
+
+  static ServerOptions() {
+    MaxTier = ParseMaxTier(
+        Environment.GetEnvironmentVariable(MaxTierEnvironmentVariable));
+  }
+
+  /// <summary>
   /// <para>Paths that contain an assets folder. The server will try to load the
   /// assets in these folders, if the filter allows it too.</para>
   ///
@@ -155,6 +205,7 @@ public class ServerOptions {
   /// </summary>
   public static ServerOptions AssetsOnly() {
     return new ServerOptions {
+      Tier = 1,
       DisallowByDefault = true,
       StartServerThreads = false,
       LoadCreativeMod = false,
@@ -216,7 +267,8 @@ public class ServerOptions {
   /// via <c>Lang.Load</c>.
   /// </summary>
   public static ServerOptions SuperflatWorld(bool allowByDefault) {
-    ServerOptions options = new() { DisallowByDefault = !allowByDefault,
+    ServerOptions options = new() { Tier = allowByDefault ? 4 : 3,
+                                    DisallowByDefault = !allowByDefault,
                                     StartServerThreads = true,
                                     LoadCreativeMod = true,
                                     LoadLang = allowByDefault,
@@ -270,6 +322,7 @@ public class ServerOptions {
   /// <param name="seed">Deterministic integer world generation seed.</param>
   public static ServerOptions StandardWorld(int seed) {
     ServerOptions options = SuperflatWorld(true);
+    options.Tier = 5;
     options.ServerArgs = new StartServerArgs {
       PlayStyle = "surviveandbuild",
       PlayStyleLangCode = "preset-surviveandbuild", WorldType = "standard",
@@ -525,6 +578,21 @@ public class ServerOptions {
       Logger = testLogger;
     }
     testLogger.EnableTestContextLogging(true);
+  }
+
+  internal static int ParseMaxTier(string raw) {
+    if (string.IsNullOrWhiteSpace(raw)) {
+      return int.MaxValue;
+    }
+
+    if (int.TryParse(raw.Trim(), NumberStyles.Integer,
+                     CultureInfo.InvariantCulture, out int parsed)) {
+      return parsed;
+    }
+
+    throw new InvalidOperationException(
+        $"Invalid {MaxTierEnvironmentVariable} value '{raw}': expected an " +
+        "integer tier number (for example, 2).");
   }
 
   private static Type GetServerSystemType(string fullName) {
