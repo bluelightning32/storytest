@@ -21,8 +21,7 @@ namespace Delightful.StoryTest.Test;
 [TestClass]
 public class TestClientTest {
   [TestMethod]
-  public void
-  BootsAgainstAssetsOnlyServerLoadsClientModsAndRespectsSystemFiltering() {
+  public void BootsOnAssetsOnlyServerLoadsModsAndFiltersSystems() {
     using TestServer server = new(ServerOptions.AssetsOnly());
     using (TestClient client = new(server)) {
       Assert.IsNotNull(client.Client);
@@ -142,8 +141,7 @@ public class TestClientTest {
   }
 
   [TestMethod]
-  public void
-  TesselatesVanillaBlockShapesAndInsertsColorBurnTextureOnAssetsOnlyServer() {
+  public void TesselatesBlockShapesAndInsertsColorBurnTexture() {
     ServerOptions serverOptions = ServerOptions.AssetsOnly();
     serverOptions.AllowedBlockFiles = ["rock.json", "chest.json"];
     using TestServer server = new(serverOptions);
@@ -357,8 +355,7 @@ public class TestClientTest {
   }
 
   [TestMethod]
-  public void
-  ConnectPlayerFalseUsesAssetsOnlyModeAndSkipCharacterCreationFalseOpensDialog() {
+  public void ConnectPlayerFalseAndUnskippedCharacterCreation() {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
     using TestServer server = new(options);
@@ -409,8 +406,7 @@ public class TestClientTest {
   }
 
   [TestMethod]
-  public void
-  HoldingRightClickEatsFoodAndIncreasesServerSaturationAndNutrition() {
+  public void HoldingRightClickEatsFoodIncreasesSaturationAndNutrition() {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
     options.AllowedItemFiles = ["bread.json", "rot.json"];

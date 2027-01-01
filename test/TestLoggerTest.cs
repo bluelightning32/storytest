@@ -144,8 +144,7 @@ public class TestLoggerTest {
   }
 
   [TestMethod]
-  public void
-  CreateTestContextWriterSupportsNUnitXUnitV3TUnitAndThrowsWhenMissing() {
+  public void CreateTestContextWriterSupportsNUnitXUnitAndTUnit() {
     try {
       using StringWriter nunitWriter = new();
       FakeNUnitTestContext.Out = nunitWriter;

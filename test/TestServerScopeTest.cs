@@ -35,8 +35,7 @@ public class TestServerScopeTest {
   }
 
   [TestMethod]
-  public void
-  OverlappingTestServersShareAndCleanUpIsolatedDataPathOutOfOrder() {
+  public void OverlappingServersCleanUpIsolatedDataPathOutOfOrder() {
     string originalDataPath = GamePaths.DataPath;
 
     TestServer first = new();

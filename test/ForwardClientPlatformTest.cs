@@ -8,8 +8,7 @@ namespace Delightful.StoryTest.Test;
 [TestClass]
 public class ForwardClientPlatformTest {
   [TestMethod]
-  public void
-  ForwardsPlatformPropertiesAndAdvancesElapsedTimeDeterministically() {
+  public void ForwardsPlatformPropertiesAndAdvancesElapsedTime() {
     using HeadlessGlContext gl = new(64, 32);
     TestLogger logger = new();
     ClientPlatformWindows real = new(null);

@@ -55,8 +55,7 @@ public class TestServerTest {
   }
 
   [TestMethod]
-  public void
-  StepTicksAdvancesElapsedMillisecondsFiresListenersAndDrainsMainTasks() {
+  public void StepTicksAdvancesTimeFiresListenersAndDrainsTasks() {
     using TestServer server = new();
     Assert.IsFalse(server.Server.totalUnpausedTime.IsRunning);
     long startMs = server.Server.ElapsedMilliseconds;
@@ -95,8 +94,7 @@ public class TestServerTest {
   }
 
   [TestMethod]
-  public void
-  DefaultServerEnablesSafeCoreSystemsAndStripsDeniedRelightThread() {
+  public void DefaultServerEnablesCoreSystemsAndStripsRelightThread() {
     ServerOptions options = new() { AllowedBlockFiles = ["rock.json"],
                                     AllowedItemFiles = ["stone.json"] };
     using (TestServer server = new(options)) {
@@ -130,8 +128,7 @@ public class TestServerTest {
   }
 
   [TestMethod]
-  public void
-  ConnectPlayerSpawnsEntityMarksPlayingAndUpdatesPositionOnRepeatCall() {
+  public void ConnectPlayerSpawnsMarksPlayingAndUpdatesPosition() {
     ServerOptions options = ServerOptions.EmptyWorld();
     using TestServer server = new(options);
     Vec3d startPos = new(4.5, 2.0, 4.5);
@@ -165,8 +162,7 @@ public class TestServerTest {
   }
 
   [TestMethod]
-  public void
-  MockNetConnectionAutoRepliesToServerPingsAndAvoidsTimeoutDisconnect() {
+  public void MockNetConnectionAutoRepliesToPingsAndAvoidsTimeout() {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
     using TestServer server = new(options);
@@ -290,8 +286,7 @@ public class TestServerTest {
   }
 
   [TestMethod]
-  public void
-  MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform() {
+  public void MockNetConnectionReceivesPacketsAndPlacesGranite() {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["log.json", "rock.json"];
     using TestServer server = new(options);
