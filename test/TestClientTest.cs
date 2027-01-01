@@ -1,4 +1,9 @@
+using System.Collections.Immutable;
+using System.Drawing;
+
 using Delightful.StoryTest.Extensions;
+
+using SkiaSharp;
 
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -324,21 +329,28 @@ public class TestClientTest {
         client.World.BlockAccessor.GetBlockEntity(chestPos));
 
     client.RightClick(new BlockSelection(chestPos, BlockFacing.WEST, chest));
-    for (int i = 0; i < 10 && openedChestDialog == null; i++) {
-      server.StepTicks(1);
-      client.StepTicks(1);
-    }
-
-    Assert.IsNotNull(
-        openedChestDialog,
-        "Expected right-clicking the chest to open " +
-            "GuiDialogBlockEntityInventory.\n" + "Server errors:\n" +
-            server.Logger.FormatCapturedLogs() + "\nClient errors:\n" +
-            client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(client.StepUntil(() => openedChestDialog != null),
+                  "Expected right-clicking the chest to open " +
+                      "GuiDialogBlockEntityInventory.\n" + "Server errors:\n" +
+                      server.Logger.FormatCapturedLogs() +
+                      "\nClient errors:\n" +
+                      client.Logger.FormatCapturedLogs());
     Assert.IsTrue(openedChestDialog.IsOpened());
     Assert.AreEqual(16, openedChestDialog.Inventory.Count);
     Assert.AreEqual(EnumHandInteract.None,
                     client.ServerPlayer.Entity.Controls.HandUse);
+
+    // Verify TestClient.StepUntil itself (stepServer: false and returning false
+    // when maxSteps is exhausted), unrelated to the chest dialog above.
+    long clientMsBefore = client.Client.InWorldEllapsedMs;
+    long serverMsBefore = server.World.ElapsedMilliseconds;
+    Assert.IsTrue(client.StepUntil(
+        () => client.Client.InWorldEllapsedMs >= clientMsBefore + 100,
+        maxSteps: 5, stepMillis: 50, stepServer: false));
+    Assert.AreEqual(clientMsBefore + 100, client.Client.InWorldEllapsedMs);
+    Assert.AreEqual(serverMsBefore, server.World.ElapsedMilliseconds);
+    Assert.IsFalse(
+        client.StepUntil(() => false, maxSteps: 2, stepServer: false));
     AssertNoErrors(server, client);
   }
 
@@ -514,6 +526,142 @@ public class TestClientTest {
     Assert.AreEqual(new AssetLocation("game:strawdummy"),
                     clientSlot0.Itemstack.Collectible.Code);
     AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void RightClickingChestOpensAndRendersInventoryDialog() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "chest.json"];
+    using TestServer server = new(options);
+
+    // Build a 3-block granite platform at y = 1 and place a chest at (6, 2, 4).
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    Block chest = server.World.GetBlock(new AssetLocation("game:chest-east"));
+    Assert.IsNotNull(chest);
+    BlockPos chestPos = new(6, 2, 4);
+    server.World.BlockAccessor.SetBlock(chest.Id, chestPos);
+    Assert.IsInstanceOfType<BlockEntityGenericTypedContainer>(
+        server.World.BlockAccessor.GetBlockEntity(chestPos));
+
+    ClientOptions clientOptions =
+        new() { PlayerName = "tester", PlayerUid = "uid-tester",
+                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) };
+    using TestClient client = new(server, clientOptions);
+
+    string pngPath = RenderedDialogPath("chest-inventory.png");
+    GuiDialogBlockEntityInventory openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogBlockEntityInventory invDialog) {
+        openedDialog = invDialog;
+      }
+    };
+
+    // Let chunks and the chest block entity sync to the client naturally.
+    client.SyncWithServer(5);
+    Assert.AreEqual(chest.Code,
+                    client.World.BlockAccessor.GetBlock(chestPos).Code);
+    Assert.IsInstanceOfType<BlockEntityGenericTypedContainer>(
+        client.World.BlockAccessor.GetBlockEntity(chestPos));
+
+    client.RightClick(new BlockSelection(chestPos, BlockFacing.WEST, chest));
+    Assert.IsTrue(client.StepUntil(() => openedDialog != null),
+                  "Expected right-clicking the chest to open " +
+                      "GuiDialogBlockEntityInventory.\n" + "Server errors:\n" +
+                      server.Logger.FormatCapturedLogs() +
+                      "\nClient errors:\n" +
+                      client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+    Assert.AreEqual(16, openedDialog.Inventory.Count);
+
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+
+    // Verify saved PNG file and pixel-inspection helpers.
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(150, rendered.Width);
+    Assert.IsGreaterThan(150, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(20, rendered.CountDistinctColors());
+    ImmutableList<RgbaColor> colors = rendered.GetMostCommonColors();
+    Assert.AreEqual(rendered.CountDistinctColors(), colors.Count);
+    // The two most common colors come from the 16 empty inventory slots:
+    // GuiElementItemSlotGridBase fills each slot with
+    // GuiStyle.DialogSlotBackColor (RGBA 255, 226, 194, 255), strokes the
+    // border with DialogSlotFrontColor, and runs BlurFull(4) twice, leaving:
+    //   [0] RGBA(253, 224, 192, 255) — bright cream center of each slot
+    //   [1] RGBA(252, 223, 191, 255) — 1-px inner gradient ring around it
+    Assert.AreEqual(new RgbaColor(253, 224, 192, 255), colors[0]);
+    Assert.AreEqual(new RgbaColor(252, 223, 191, 255), colors[1]);
+    RgbaColor center =
+        rendered.GetPixel(rendered.Width / 2, rendered.Height / 2);
+    Assert.IsGreaterThan((byte)0, center.A);
+
+    rendered.Dispose();
+    Assert.ThrowsExactly<ObjectDisposedException>(() => _ = rendered.Width);
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void RgbaColorConvertsToAndFromSkiaVsAndDrawingColors() {
+    RgbaColor original = new(12, 34, 56, 78);
+
+    SKColor sk = original.ToSKColor();
+    Assert.AreEqual(original.R, sk.Red);
+    Assert.AreEqual(original.G, sk.Green);
+    Assert.AreEqual(original.B, sk.Blue);
+    Assert.AreEqual(original.A, sk.Alpha);
+    Assert.AreEqual(original, RgbaColor.FromSKColor(sk));
+
+    VSColor vs = original.ToVSColor();
+    Assert.AreEqual(original.R, vs.R);
+    Assert.AreEqual(original.G, vs.G);
+    Assert.AreEqual(original.B, vs.B);
+    Assert.AreEqual(original.A, vs.A);
+    Assert.AreEqual(original, RgbaColor.FromVSColor(vs));
+
+    Color drawing = original.ToDrawingColor();
+    Assert.AreEqual(original.R, drawing.R);
+    Assert.AreEqual(original.G, drawing.G);
+    Assert.AreEqual(original.B, drawing.B);
+    Assert.AreEqual(original.A, drawing.A);
+    Assert.AreEqual(original, RgbaColor.FromDrawingColor(drawing));
+  }
+
+  private static string RenderedDialogPath(string fileName) {
+    return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                        "rendered-dialogs", fileName);
+  }
+
+  private static void AssertTightlyCropped(RenderedDialog rendered) {
+    bool topOpaque = false;
+    bool bottomOpaque = false;
+    for (int x = 0; x < rendered.Width; x++) {
+      if (rendered.GetPixel(x, 0).A > 0) {
+        topOpaque = true;
+      }
+      if (rendered.GetPixel(x, rendered.Height - 1).A > 0) {
+        bottomOpaque = true;
+      }
+    }
+    bool leftOpaque = false;
+    bool rightOpaque = false;
+    for (int y = 0; y < rendered.Height; y++) {
+      if (rendered.GetPixel(0, y).A > 0) {
+        leftOpaque = true;
+      }
+      if (rendered.GetPixel(rendered.Width - 1, y).A > 0) {
+        rightOpaque = true;
+      }
+    }
+    Assert.IsTrue(topOpaque, "Expected top edge to contain visible pixels.");
+    Assert.IsTrue(bottomOpaque,
+                  "Expected bottom edge to contain visible pixels.");
+    Assert.IsTrue(leftOpaque, "Expected left edge to contain visible pixels.");
+    Assert.IsTrue(rightOpaque,
+                  "Expected right edge to contain visible pixels.");
   }
 
   private static void AssertNoErrors(TestServer server, TestClient client) {

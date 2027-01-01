@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 using Delightful.StoryTest.Extensions;
 
 using OpenTK.Graphics.OpenGL;
+
+using SkiaSharp;
 
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -911,13 +914,37 @@ public class TestClient : IDisposable {
   /// <see cref="TestClient"/> so packets flow in both directions.
   /// </summary>
   public void SyncWithServer(int rounds = 5, int stepMillis = 50) {
+    _ = StepUntil(() => false, rounds, stepMillis, stepServer: true);
+  }
+
+  /// <summary>
+  /// Steps this client (and optionally its paired <see cref="TestServer"/>) by
+  /// <paramref name="stepMillis"/> per iteration until
+  /// <paramref name="condition"/> returns <c>true</c> or
+  /// <paramref name="maxSteps"/> iterations complete.
+  /// </summary>
+  /// <param name="condition">Predicate checked before each step and after the
+  /// final step.</param>
+  /// <param name="maxSteps">Maximum number of steps to execute.</param>
+  /// <param name="stepMillis">Simulated milliseconds per step.</param>
+  /// <param name="stepServer">When <c>true</c> (default), steps the paired
+  /// <see cref="TestServer"/> before each client step.</param>
+  /// <returns><c>true</c> if <paramref name="condition"/> became <c>true</c>;
+  /// otherwise <c>false</c>.</returns>
+  public bool StepUntil(Func<bool> condition, int maxSteps = 10,
+                        int stepMillis = 50, bool stepServer = true) {
     ObjectDisposedException.ThrowIf(_disposed, this);
-    ArgumentOutOfRangeException.ThrowIfNegative(rounds);
+    ArgumentNullException.ThrowIfNull(condition);
+    ArgumentOutOfRangeException.ThrowIfNegative(maxSteps);
     ArgumentOutOfRangeException.ThrowIfNegative(stepMillis);
-    for (int i = 0; i < rounds; i++) {
-      _server.StepTicks(1, stepMillis);
+
+    for (int i = 0; i < maxSteps && !condition(); i++) {
+      if (stepServer) {
+        _server.StepTicks(1, stepMillis);
+      }
       StepTicks(1, stepMillis);
     }
+    return condition();
   }
 
   /// <summary>
@@ -1194,6 +1221,235 @@ public class TestClient : IDisposable {
       _mouseInWorld.HandleMouseInteractionsNoBlockSelectedInternal(0.05f);
     } else {
       _mouseInWorld.HandleMouseInteractionsBlockSelectedInternal(0.05f);
+    }
+  }
+
+  /// <summary>
+  /// Renders <paramref name="dialog"/> using Vintage Story's real OpenGL GUI
+  /// pipeline on the headless OpenGL context and returns the resulting pixel
+  /// snapshot.
+  /// </summary>
+  /// <param name="dialog">The dialog to render.</param>
+  public RenderedDialog RenderDialog(GuiDialog dialog) {
+    ArgumentNullException.ThrowIfNull(dialog);
+    return RenderDialogs([dialog]);
+  }
+
+  /// <summary>
+  /// Renders <paramref name="dialogs"/> in order using Vintage Story's real
+  /// OpenGL GUI pipeline on the headless OpenGL context, cropping tightly to
+  /// the bounding box of rendered non-transparent pixels, and returns the
+  /// resulting pixel snapshot.
+  /// </summary>
+  /// <param name="dialogs">The dialogs to render, in draw order.</param>
+  public RenderedDialog RenderDialogs(IEnumerable<GuiDialog> dialogs) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentNullException.ThrowIfNull(dialogs);
+    List<GuiDialog> list = [..dialogs];
+    if (list.Count == 0) {
+      throw new ArgumentException("At least one dialog is required.",
+                                  nameof(dialogs));
+    }
+    foreach (GuiDialog dialog in list) {
+      ArgumentNullException.ThrowIfNull(dialog);
+    }
+
+    int winW = _platform.WindowSize.Width;
+    int winH = _platform.WindowSize.Height;
+    _glContext.MakeCurrent();
+
+    SimulateScreenManagerRenderGui(list, winW, winH);
+    using SKBitmap fullFrame = SimulateGrabScreenshot(winW, winH);
+    using SKBitmap cropped = CropToVisiblePixels(fullFrame);
+    if (cropped.Width <= 0 || cropped.Height <= 0) {
+      string names = string.Join(", ", list.Select(d => d.DebugName));
+      throw new InvalidOperationException(
+          $"Dialog(s) '{names}' rendered no visible pixels inside the " +
+          $"virtual window ({winW}x{winH}).");
+    }
+    // Mark the shared pixel buffer immutable so SKImage.FromBitmap wraps
+    // cropped's strided view without copying the pixels.
+    cropped.SetImmutable();
+    return new RenderedDialog(SKImage.FromBitmap(cropped));
+  }
+
+  // Simulates ScreenManager.Render()'s 2D overlay pass setup on a clean
+  // transparent target without running the preceding 3D primary/post-process
+  // pipeline.
+  private void SimulateScreenManagerRenderGui(List<GuiDialog> dialogs, int winW,
+                                              int winH) {
+    // Point drawing calls at the main offscreen canvas (sized to the virtual
+    // window) and wipe both its pixels (to fully transparent) and stored depth
+    // values so leftovers from an earlier render cannot bleed through or hide
+    // the new dialog.
+    _platform.LoadFrameBuffer(EnumFrameBuffer.Default);
+    GL.ClearColor(0f, 0f, 0f, 0f);
+    GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+
+    // Track per-pixel distance (Z depth) and record each drawn pixel's depth so
+    // closer UI layers and 3D item/character previews properly cover what lies
+    // behind them.
+    _platform.GlEnableDepthTest();
+    _platform.GlDepthMask(true);
+    // Allow a newly drawn pixel to overwrite one at the exact same Z depth.
+    // GuiComposer draws both dialog backgrounds and interactive 2D overlays
+    // (inventory slot squares, empty-slot icons, active tab highlights) at
+    // z = 50f, so a strict "closer only" rule would drop the overlays.
+    _platform.GlDepthFunc(EnumDepthFunction.Lequal);
+    // Draw triangles regardless of which way their vertices wind instead of
+    // skipping "back-facing" ones, because 2D UI rectangles in top-down screen
+    // coordinates can invert triangle orientation.
+    _platform.GlDisableCullFace();
+    // Mix semi-transparent pixels (dialog backgrounds, shadows, anti-aliased
+    // text) with what is already on the canvas instead of replacing underlying
+    // pixels outright.
+    _platform.GlToggleBlend(true, EnumBlendMode.Standard);
+    SimulateRenderToDefaultFramebuffer(dialogs, winW, winH);
+    // Restore Vintage Story's normal "closer only" depth rule once GUI
+    // rendering finishes.
+    _platform.GlDepthFunc(EnumDepthFunction.Less);
+  }
+
+  // Simulates ClientMain.RenderToDefaultFramebuffer() for only the requested
+  // dialogs without triggering EnumRenderStage.Ortho across unrelated HUDs or
+  // EnumRenderStage.Done world picking.
+  private void SimulateRenderToDefaultFramebuffer(List<GuiDialog> dialogs,
+                                                  int winW, int winH) {
+    Client.guiShaderProg = ShaderPrograms.Gui;
+    Client.guiShaderProg.Use();
+    Client.OrthoMode(winW, winH);
+    SimulateGuiManagerRenderFrameGui(dialogs);
+    Client.guiShaderProg.Stop();
+    Client.PerspectiveMode();
+    _platform.GlDepthFunc(EnumDepthFunction.Less);
+  }
+
+  // Simulates GuiManager.OnRenderFrameGUI() for only the caller-specified
+  // dialogs instead of all open dialogs/HUDs in Client.OpenedGuis.
+  private void SimulateGuiManagerRenderFrameGui(List<GuiDialog> dialogs) {
+    Client.GlPushMatrix();
+    // ClientMain.OrthoMode() translates to z = -19849 inside a [-20001, -0.4]
+    // clip volume (only 152 units in front of the far plane). In a live game,
+    // earlier dialogs' ZSize offsets push later dialogs forward; offsetting
+    // +500 keeps isolated negative-Z elements (such as HudHotbar's temporal
+    // gear at z = -200) inside the clip volume.
+    Client.GlTranslate(0.0, 0.0, 500.0);
+    foreach (GuiDialog dialog in dialogs) {
+      dialog.OnRenderGUI(0f);
+      Client.GlTranslate(0.0, 0.0, dialog.ZSize);
+    }
+    Client.GlPopMatrix();
+  }
+
+  // Simulates Screenshot.GrabScreenshot() for the full virtual window with
+  // SKAlphaType.Premul (the real method uses Unpremul, omits GL.ReadBuffer,
+  // and leaks the unflipped SKBitmap when flip == true).
+  //
+  // Unpremultiplied (straight) alpha stores full RGB channels separately from
+  // alpha (R, G, B, A), whereas premultiplied alpha stores RGB already scaled
+  // by alpha (R*A/255, G*A/255, B*A/255, A). Because
+  // SimulateScreenManagerRenderGui clears framebuffer 0 to (0, 0, 0, 0) and
+  // blends with EnumBlendMode.Standard (srcAlpha, 1 - srcAlpha), OpenGL writes
+  // premultiplied srcRGB*srcA alongside srcA. Tagging the SKBitmap as Premul
+  // lets SkiaSharp unpremultiply back to straight RGBA on pixel reads and PNG
+  // export; Unpremul only works over an opaque 3D background (A = 255) and
+  // would artificially darken semi-transparent dialog borders and shadows.
+  private SKBitmap SimulateGrabScreenshot(int winW, int winH) {
+    byte[] rawBytes = new byte[winW * winH * 4];
+    _platform.LoadFrameBuffer(EnumFrameBuffer.Default);
+    GL.ReadBuffer(ReadBufferMode.Back);
+    GL.ReadPixels(0, 0, winW, winH, PixelFormat.Bgra, PixelType.UnsignedByte,
+                  rawBytes);
+    _platform.CheckGlErrorAlways("RenderDialog");
+
+    // GL.ReadPixels returns bottom-up rows; flip vertically into top-down
+    // SKBitmap layout.
+    SKBitmap target = new(
+        new SKImageInfo(winW, winH, SKColorType.Bgra8888, SKAlphaType.Premul));
+    int rowBytes = winW * 4;
+    IntPtr dstPtr = target.GetPixels();
+    for (int y = 0; y < winH; y++) {
+      int srcOffset = (winH - 1 - y) * rowBytes;
+      Marshal.Copy(rawBytes, srcOffset, dstPtr + (y * rowBytes), rowBytes);
+    }
+    target.NotifyPixelsChanged();
+    return target;
+  }
+
+  // Returns a zero-copy subset view of frame tightly cropped to pixels with
+  // alpha > 0 (or an empty 0x0 SKBitmap if no visible pixels were drawn).
+  // Cropping by ElementBounds instead leaves phantom transparent margins
+  // (EndClip()'s (0, 0) ElementEmptyBounds, closed GuiElementDialogTitleBar
+  // dropdowns, invisible GuiElementHoverText, and oversized tab/gear
+  // containers).
+  private static SKBitmap CropToVisiblePixels(SKBitmap frame) {
+    int width = frame.Width;
+    int height = frame.Height;
+    int srcRowBytes = frame.RowBytes;
+    ReadOnlySpan<byte> srcPixels = frame.GetPixelSpan();
+
+    int minX = width;
+    int maxX = -1;
+    int minY = height;
+    int maxY = -1;
+    for (int y = 0; y < height; y++) {
+      int rowStart = y * srcRowBytes;
+      for (int x = 0; x < width; x++) {
+        if (srcPixels[rowStart + (x * 4) + 3] != 0) {
+          if (x < minX) {
+            minX = x;
+          }
+          if (x > maxX) {
+            maxX = x;
+          }
+          if (y < minY) {
+            minY = y;
+          }
+          if (y > maxY) {
+            maxY = y;
+          }
+        }
+      }
+    }
+
+    SKBitmap cropped = new();
+    if (maxX >= minX) {
+      // ExtractSubset shares frame's underlying pixel buffer with an adjusted
+      // start offset and the original RowBytes stride, avoiding a pixel copy.
+      _ = frame.ExtractSubset(cropped,
+                              new SKRectI(minX, minY, maxX + 1, maxY + 1));
+    }
+    return cropped;
+  }
+
+  /// <summary>
+  /// Renders <paramref name="dialog"/> via <see cref="RenderDialog"/>, saves it
+  /// as a PNG file at <paramref name="outputPath"/>, and returns the pixel
+  /// snapshot.
+  /// </summary>
+  /// <param name="dialog">The dialog to render.</param>
+  /// <param name="outputPath">Destination PNG file path.</param>
+  public RenderedDialog RenderDialogToPng(GuiDialog dialog, string outputPath) {
+    ArgumentNullException.ThrowIfNull(dialog);
+    return RenderDialogsToPng([dialog], outputPath);
+  }
+
+  /// <summary>
+  /// Renders <paramref name="dialogs"/> via <see cref="RenderDialogs"/>, saves
+  /// them as a PNG file at <paramref name="outputPath"/>, and returns the pixel
+  /// snapshot.
+  /// </summary>
+  /// <param name="dialogs">The dialogs to render, in draw order.</param>
+  /// <param name="outputPath">Destination PNG file path.</param>
+  public RenderedDialog RenderDialogsToPng(IEnumerable<GuiDialog> dialogs,
+                                           string outputPath) {
+    RenderedDialog rendered = RenderDialogs(dialogs);
+    try {
+      rendered.SavePng(outputPath);
+      return rendered;
+    } catch {
+      rendered.Dispose();
+      throw;
     }
   }
 

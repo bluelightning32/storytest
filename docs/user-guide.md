@@ -8,7 +8,7 @@ This guide explains how to add StoryTest to a Vintage Story mod project and writ
 
 Testing Vintage Story mod code against hand-written mocks breaks easily whenever the game changes asset formats, variant expansion, or chunk storage. Starting a full Vintage Story server for every unit test is just as impractical. Booting every base-game block, item, recipe, and worldgen asset takes six to twelve seconds and touches real save files on disk.
 
-StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the features each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, filtered test servers boot in a fraction of a second (see Section 3 for per-tier speeds).
+StoryTest bridges that gap by running real Vintage Story server code inside a standard .NET test runner while loading only the features each test needs. Base-game assets are allowlisted by filename, savegames and server configuration stay in memory, and `GamePaths.DataPath` is isolated from your real game data. After Just-In-Time (JIT) warmup, filtered test servers boot in a fraction of a second (see Section 4 for per-tier speeds). For client-side mod code, StoryTest also provides a headless `TestClient` that runs Vintage Story's real client engine without a game window or monitor. Tests can use it to verify 3D block models, textures, player interactions, and in-game dialogs.
 
 ---
 
@@ -111,7 +111,9 @@ Inspect [ExampleMod.Tests.csproj](../examples/vsmodtemplate/ExampleMod.Tests/Exa
 - **Selective loading of base-game assets**: Base Vintage Story assets from `VINTAGE_STORY` stay excluded by default so startup remains fast. Tests opt in only to the vanilla JSON files they need.
 - **Runtime Vintage Story resolution**: StoryTest registers an assembly and native-library resolver pointing at `VINTAGE_STORY`. Regular `dotnet test` runs therefore need no extra copy settings, even when your mod marks Vintage Story DLLs `<Private>false</Private>`.
 
-### A First Unit Test
+---
+
+## 3. A First Unit Test
 
 The example test class below (from [ExampleModTests.cs](../examples/vsmodtemplate/ExampleMod.Tests/ExampleModTests.cs)) exercises Tiers 0, 1, and 2. It validates mod JSON syntax without starting Vintage Story, verifies your `ModSystem` and custom item load, and places a vanilla block in an in-memory world:
 
@@ -191,7 +193,7 @@ public class ExampleModTests {
 
 ---
 
-## 3. Choosing the Right Vintage Story Subset
+## 4. Choosing the Right Vintage Story Subset
 
 Starting Vintage Story features a test never uses slows down the test suite without adding coverage. Pick the smallest tier that supports what your test checks:
 
@@ -236,6 +238,10 @@ In code, `ServerOptions.MaxTier` is initialized once from `STORYTEST_MAX_TIER` (
 Each .NET test framework requires its own skip mechanism so skipped tests are reported as **Skipped** instead of **Failed** or silently **Passed**. StoryTest detects MSTest (`Assert.Inconclusive`), NUnit (`Assert.Ignore`), TUnit (`Skip.Test`), and xUnit v3 (`$XunitDynamicSkip$`) at runtime so skipping works automatically across those runners without requiring extra NuGet packages or per-test configuration. For xUnit v2 (which has no built-in dynamic skip exception) or custom runners, assign `options.SkipHandler` on the `ServerOptions` instance—for example, to call `Xunit.SkippableFact`'s `Skip.If(true, reason)`. See [TierSkippingTest.cs](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TierSkippingTest.cs) for examples.
 
 For full launch/teardown benchmark ranges and methodology, see [architecture.md](architecture.md#measured-cold-vs-warm-startup-timings).
+
+---
+
+## 5. Server Lifecycle and Multi-Server Isolation
 
 ### Sharing vs. Isolating `TestServer` Instances
 
@@ -317,7 +323,7 @@ To speed up a large test suite safely, either share one `TestServer` across comp
 
 ---
 
-## 4. Configuring `ServerOptions`
+## 6. Configuring `ServerOptions`
 
 Every tier corresponds to a helper on [ServerOptions](../src/ServerOptions.cs):
 
@@ -373,7 +379,9 @@ Each preset configures which built-in `VSEssentials`, `VSSurvivalMod`, and `VSCr
 
 Tests can override individual `ModSystem` types on any preset using `AllowModSystems` and `DenyModSystems` (matched by inheritance; `AllowModSystems` takes precedence over `DenyModSystems`). Maintainers needing lower-level engine subsystem filtering can consult [architecture.md](architecture.md).
 
-### Inspecting and Forwarding Vintage Story Logs (`TestLogger`)
+---
+
+## 7. Inspecting and Forwarding Vintage Story Logs (`TestLogger`)
 
 By default, `ServerOptions` uses [TestLogger](../src/TestLogger.cs), which captures every Vintage Story log message in memory without writing log files or cluttering test output. Through `server.Logger`, tests can inspect immutable snapshots of captured log entries, attach logs to failure messages with `FormatCapturedLogs()`, disable capture, or forward logs to test output.
 
@@ -434,9 +442,9 @@ public class MyModTests {
 
 ---
 
-## 5. Working With Worlds, Chunks, Ticks, Saves, and Players
+## 8. Working With Worlds, Chunks, and Ticks
 
-[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, tick stepping, and fake players.
+[TestServer](../src/TestServer.cs) exposes `Api` (`ICoreServerAPI`), `World` (`IWorldAccessor`), and `Logger` (`TestLogger`), plus deterministic helpers for chunk loading, saving, and tick stepping.
 
 ### Deterministic Chunk Loading and Saving
 
@@ -498,6 +506,10 @@ using TestServer server = new(options);
 server.StepTicks(10, 100);
 ```
 
+---
+
+## 9. Fake Players and Network Packets
+
 ### Creating Offline and Online Fake Players
 
 - **`GetOrAddPlayer(string name, string uid)`**: Registers a player record without bringing the player online (returning the same `IServerPlayer` on repeat calls with the same `uid`; see [CanAddPlayers](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/LoadAssets.cs&q=CanAddPlayers)). Use this for permission checks, [block reinforcement ownership](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/VanillaModSystemsTest.cs&q=BlockReinforcementAddsAndConsumesStrength), or player-data lookups.
@@ -521,7 +533,7 @@ Assert.IsTrue(
     player.InventoryManager.TryGiveItemstack(new ItemStack(granite, 2)));
 ```
 
-#### Inspecting and Replying to Packets (`MockNetConnection`)
+### Inspecting and Replying to Packets (`MockNetConnection`)
 
 Pass a configured `MockNetConnection` to the 4-argument overload **`ConnectPlayer(string name, string uid, Vec3d position, NetConnection connection)`** to test network packets (see [MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestServerTest.cs&q=MockNetConnectionReceivesServerPacketsAndRepliesToPlaceGraniteOnLogPlatform)):
 
@@ -531,7 +543,59 @@ Pass a configured `MockNetConnection` to the 4-argument overload **`ConnectPlaye
 
 ---
 
-## 6. Generating Code Coverage Reports
+## 10. Testing Client Code Headlessly (`TestClient`)
+
+[TestClient](../src/TestClient.cs) runs Vintage Story's real client engine (`ICoreClientAPI`) attached to a live `TestServer`, with no game window, monitor, graphics card, or audio device required. Behind the scenes, StoryTest renders graphics offscreen (into memory rather than a visible window). It uses the host graphics card when available and falls back automatically to CPU rendering on graphics-less continuous integration (CI) machines.
+
+Because Vintage Story resolves block and item JSON files on the server and sends the finished catalog to the client, `TestClient` always pairs with a `TestServer` instead of parsing JSON separately. `TestClient` automatically adapts to the paired server's tier.
+
+### 3D Shapes and Texture Atlases (Tier 1+)
+
+When paired with a Tier 1 `ServerOptions.AssetsOnly()` server, `TestClient` skips connecting a player and reads the server's resolved asset catalog directly from memory. It loads your mod's and allowlisted vanilla 3D [shapes](https://wiki.vintagestory.at/Modding:CompositeShape) and [textures](https://wiki.vintagestory.at/Modding:Textures). Those images are packed into a **texture atlas**, a large combined sheet holding hundreds of small block, item, or entity textures for fast rendering:
+
+- **3D meshing (`Api.Tesselator` and `Api.TesselatorManager`)**: **Tessellation** converts a block's 3D JSON shape into triangle geometry stored in `MeshData`. Each mesh holds 3D vertex positions, triangle indices, texture atlas IDs, and 0.0–1.0 texture coordinates (UVs); call `TesselateBlock`, `GetCachedShape`, or `TesselateShape` to test custom shapes and block geometry.
+- **Texture atlas lookups and runtime compositing (`Api.BlockTextureAtlas`)**: Query a texture's 0.0–1.0 `(x1, y1, x2, y2)` `TextureAtlasPosition` bounds inside the sheet via `GetPosition(...)`. Call `GetOrInsertTexture(CompositeTexture, ...)` to combine a base texture with layered `BlendedOverlayTexture` [composite textures](https://wiki.vintagestory.at/Modding:CompositeTexture) synchronously on the test thread, including blend modes such as `EnumColorBlendMode.ColorBurn`.
+- **`ClientOptions` asset controls**: `TestClient` automatically runs Vintage Story's full client asset-loading pipeline—building the block, item, and entity texture atlases and loading **colormaps** (biome and seasonal tint maps used by ambient lighting and the world map) for whichever blocks, items, and entities the paired `TestServer` loaded. Vanilla shapes and textures are indexed lazily so *unreferenced* files are never read from disk, which keeps startup fast on filtered Tiers 1–3. Set `AllowedShapeFiles` or `AllowedTextureFiles` if a test needs to restrict vanilla files explicitly (if `AllowedTextureFiles` omits colormap textures, either include those texture filenames or exclude the colormap mod system via `DenyModSystems`).
+- **Atlas sheet sizing (`MaxTextureAtlasSize`)**: Controls the edge length in pixels of each texture atlas sheet (default `4096`, clamped between `512` and the graphics driver's maximum texture size). If loaded textures fill one sheet, Vintage Story allocates additional atlas sheets automatically. If `MaxTextureAtlasSize` is set smaller than the width or height of any individual loaded texture, inserting that texture throws `InvalidOperationException`. Leave it at `4096` unless reducing memory usage on small tests or testing multi-atlas behavior.
+
+See [TesselatesVanillaBlockShapesAndInsertsColorBurnTextureOnAssetsOnlyServer](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=TesselatesVanillaBlockShapesAndInsertsColorBurnTextureOnAssetsOnlyServer) for a complete Tier 1 meshing and layered-texture test.
+
+### Player Interactions and Dialogs (Tier 2+)
+
+When paired with `ServerOptions.EmptyWorld()` (Tier 2) or higher, `TestClient` also connects a real player over in-memory packets so chunks, entities, and inventories stay synchronized with `TestServer`:
+
+- **Standard client APIs (`Api` and `World`)**: Call normal client APIs instead of building network packets by hand. Use `FindDialog<T>()` to look up a registered `GuiDialog`, and `TriggerHotKey(hotkeyCode)` to invoke built-in or mod hotkeys (such as `"inventorydialog"`, `"toolmodeselect"`, `"worldmapdialog"`, or `"handbook"`). Set `ClientOptions.SkipCharacterCreation = false` when testing the first-join character creation flow.
+- **Simulated right-clicks (`RightClick`)**: Runs Vintage Story's real right-click flow, including crouch modifier sync and optional `holdMillis` duration. Call `RightClick(shiftKey, holdMillis)` to use only the active held item (such as eating food), `RightClick(blockSelection, shiftKey, holdMillis)` to click a block, or `RightClick(entitySelection, shiftKey, holdMillis)` to click an entity.
+- **Synchronized ticking (`StepTicks`, `SyncWithServer`, `StepUntil`, and `RunMainTasksUntil`)**: `StepTicks(count, stepMillis)` drains incoming server packets, runs queued client tasks, ticks client systems, and updates in-world block targeting and right-click handling. `SyncWithServer(rounds, stepMillis)` alternates ticks on `TestServer` and `TestClient` so multi-step client-server exchanges complete deterministically. `StepUntil(condition, maxSteps, stepMillis, stepServer)` steps the client (and, by default, the paired server) until `condition()` returns `true` or `maxSteps` completes. `RunMainTasksUntil(timeoutMillis, cond)` repeatedly drains queued client main-thread tasks until `cond()` becomes `true` or `timeoutMillis` elapses.
+- **Dialog hooks (`DialogOpened` and `DialogClosed`)**: Subscribe to capture `GuiDialog` instances opened in response to server packets or hotkeys—for example, catching `GuiDialogBlockEntityInventory` after right-clicking a chest.
+- **Offscreen PNG dialog rendering (`RenderDialog`, `RenderDialogs`, `RenderDialogToPng`, and `RenderDialogsToPng`)**: Draws one or more opened `GuiDialog` instances in order through Vintage Story's real offscreen renderer and returns a disposable `RenderedDialog` (use `using`). Inspect pixels with `GetPixel`, `CountDistinctColors`, and `GetMostCommonColors`, or encode lazily to disk with `SavePng`.
+- **In-memory client logging (`Logger`)**: Captures client log entries in a `TestLogger` by default, with `ClientOptions.LogTo` and `LogToTestContext()` matching `TestServer.Logger`.
+
+See [TestClientTest.cs](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs) for complete examples covering:
+
+- [Synced blocks, hotkeys, and chest interaction](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=ConnectedClientSyncsBlocksTriggersHotKeyAndRightClicksChest), [held right-click eating food](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=HoldingRightClickEatsFoodAndIncreasesServerSaturationAndNutrition), and [crouch right-clicking a straw dummy entity](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=CrouchRightClickingStrawDummyEntityPicksItUp)
+- [Opening and rendering a chest inventory dialog to PNG](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=RightClickingChestOpensAndRendersInventoryDialog)
+
+### Running Multiple `TestClient` Instances
+
+Vintage Story stores core client state in process-wide statics—including the active platform host, hotkey bindings, compiled shader handles tied to one graphics context, player UID/settings, the sound catalog, and the client class registry. Because those statics are shared across the entire .NET process, `TestClient` is stricter about overlap than `TestServer`.
+
+**Safe patterns:**
+
+- **Separate operating-system (OS) processes**: Running multiple test `.csproj` projects in parallel under one `.slnx` solution with `dotnet test`, or launching separate `dotnet test` processes concurrently. Each process gets its own client statics and its own graphics context.
+- **Sequential `TestClient` instances in the same process**: Creating and disposing one `TestClient` after another across tests, either with its own `TestServer` or sequentially against one shared `TestServer` (see [RepeatedClientCreationAndDisposalLeaveServerIntact](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/TestClientTest.cs&q=RepeatedClientCreationAndDisposalLeaveServerIntact)). Always dispose the previous `TestClient` before constructing the next.
+- **One shared `TestClient` across sequential tests on one thread**: Creating one `TestServer` and `TestClient` pair in `[ClassInitialize]` or `[AssemblyInitialize]` and disposing `TestClient` *before* `TestServer` in cleanup, provided tests do not leave conflicting world or dialog state behind.
+- **Multi-player tests with one `TestClient` plus `TestServer.ConnectPlayer(...)`**: When a test needs multiple online players in the same world, attach one `TestClient` for the player whose client behavior or dialog is under test, and connect the other players on the server via `TestServer.ConnectPlayer(...)`.
+
+**Unsafe patterns (avoid these):**
+
+- **Overlapping `TestClient` instances in the same process (even on one thread)**: Unlike `TestServer`'s narrow create → use → dispose overlap, two live `TestClient` instances cannot coexist in one process because Vintage Story stores the active platform host, compiled shader handles, hotkeys, settings, sound table, and client class registry in process-wide statics. Constructing a second `TestClient` before disposing the first throws `InvalidOperationException` and leaves the first client intact.
+- **Driving `TestClient` and its paired `TestServer` from different threads**: Keep `TestServer` and its paired `TestClient` on the same thread. `new TestClient(...)`, `SyncWithServer(...)`, held `RightClick(..., holdMillis > 0)`, and `Dispose()` call directly into the paired `TestServer` (`ConnectClientPlayer`, `StepTicks`, `DisconnectPlayer`) on the caller's thread. Vintage Story binds server ticks and listener maintenance to `TestServer`'s creation thread via `RuntimeEnv.ServerMainThreadId`—running them on another thread logs race-condition errors in `ServerEventManager.AddGameTickListener` and throws `InvalidOperationException` in `CoreServerEventManager.prune`. In addition, tests call Vintage Story's unsynchronized `ServerMain`, `ICoreServerAPI`, and `IWorldAccessor` APIs directly, so a lock inside `TestServer` alone cannot make cross-thread `TestClient` and `TestServer` usage safe.
+- **In-process parallel test execution**: Do not enable `[assembly: Parallelize]` in MSTest or parallel test classes/collections in xUnit or NUnit for `TestClient` tests. Concurrent clients collide on Vintage Story's process-wide client statics and thread-bound graphics context.
+
+---
+
+## 11. Generating Code Coverage Reports
 
 Regular `dotnet test` runs do not need any extra coverage configuration. To collect code coverage with Coverlet, add the `coverlet.collector` NuGet package to your test project and run:
 
@@ -619,7 +683,7 @@ To fix that, add `AssemblySearchPaths` and `CreateSymbolicLinksForCopyLocalIfPos
 
 ---
 
-## 7. Troubleshooting Setup Failures
+## 12. Troubleshooting Setup Failures
 
 ### Mod Blocks, Items, or Recipes Are `null` (Configuring `ASSET_ORIGINS`)
 
@@ -691,7 +755,7 @@ Check your test project's build output directory on disk (for example, `MyMod.Te
 ### Base-Game Block or Item Is `null`, or a Vanilla Block Fails at Startup
 
 - **Symptom**: `server.World.GetBlock(new AssetLocation("game:..."))` or `GetItem(...)` returns `null`, or a vanilla block logs a missing-item error during startup.
-- **Cause**: Tiers 1–3 exclude base-game survival assets unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 4 for the folder-to-property mapping). Some vanilla blocks also expect companion items or systems (such as `BlockCheeseCurdsBundle` expecting its cheese item, or `BlockSoil` in `soil.json` requiring `GenBlockLayers`).
+- **Cause**: Tiers 1–3 exclude base-game survival assets unless allowlisted on `ServerOptions` (see *Allowlisting Base-Game Assets* in Section 6 for the folder-to-property mapping). Some vanilla blocks also expect companion items or systems (such as `BlockCheeseCurdsBundle` expecting its cheese item, or `BlockSoil` in `soil.json` requiring `GenBlockLayers`).
 
 For example, `game:rock-granite` is defined in `$(VINTAGE_STORY)/assets/survival/blocktypes/stone/rock.json`, and its drop `game:stone-granite` is defined in `$(VINTAGE_STORY)/assets/survival/itemtypes/resource/stone.json`:
 

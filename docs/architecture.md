@@ -6,7 +6,7 @@ This document is for StoryTest maintainers fixing bugs or adding new Vintage Sto
 
 ## 1. Architectural Overview
 
-StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance. It replaces only the narrow subsystems incompatible with unit tests and omits unneeded systems and assets for speed. StoryTest also provides a headless client (`TestClient`) that runs real `ClientMain`, `ClientPlatformWindows`, client `ModSystem`s, and GLSL shaders against a `TestServer` without a visible window or display server.
+StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance, replaces only the narrow subsystems incompatible with unit tests, and omits unneeded systems and assets for speed. Sections 8–11 extend this selective-substitution model to a headless `ClientMain` ([TestClient](../src/TestClient.cs)) that builds 3D block meshes, packs textures into shared sheets, exchanges in-memory packets with `TestServer`, and renders dialogs to PNG images without a window.
 
 Four architectural layers cooperate to make an ordinary .NET test host behave like a controlled Vintage Story server:
 
@@ -303,7 +303,7 @@ Second, `TestClient` replaces wall-clock timing and configures atlas sizing befo
 
 Third, `TestClient` disables OpenAL audio without breaking client systems that expect non-null sound handles. Setting `ClientSettings.SoundLevel = 0` makes `ClientMain.PlaySoundAt` return before touching OpenAL, but systems such as `ModSystemRifts` call `IClientWorldAccessor.LoadSound` directly and crash if it returns `null`. Because `ClientPlatformWindows` is `sealed`, StoryTest wraps it in [ForwardClientPlatform](../src/ForwardClientPlatform.cs) (mirroring `ForwardServerSystem`) and subclasses it in [FakeClientPlatform](../src/FakeClientPlatform.cs) to replace audio creation with `NoopLoadedSound` and guard `AddOnCrash`/`ClearOnCrash`/`GetAvailableCodecs` when `crashreporter` or `XPlatInterface` is `null`. Pairing that wrapper with `SystemSoundEngine.OnBlockTexturesLoaded()` (which loads `sounds/soundconfig.json` natively) and lazily indexed sound metadata (`ScreenManager.soundAudioData`, `loadAsset: false`) satisfies every audio caller without initializing OpenAL or decoding `.ogg` files.
 
-### Shader Compilation and Rendering Pipeline
+### Shader Compilation and Offscreen Dialog Capture
 
 `ClientOptions.ResolveAllowLists()` leaves `AssetCategory.shaders`, `AssetCategory.shaderincludes`, and `AssetCategory.sounds` unfiltered so survival-mod shaders compile and sound paths catalog lazily. `TestClient` then compiles Vintage Story's full OpenGL Shading Language (GLSL) shader suite through `ShaderRegistry.ReloadShaders()`, covering `ShaderPrograms.Gui`, `ShaderPrograms.Guigear` (for the temporal gear HUD), `ShaderPrograms.Texture2texture`, and mod shader includes. Above those shaders, Vintage Story's rendering classes run unmodified:
 
@@ -312,6 +312,8 @@ Third, `TestClient` disables OpenAL audio without breaking client systems that e
 - **`InventoryItemRenderer`**: Draws 3D item and block icons inside inventory slots.
 - **`EntityTextureAtlasManager`**: Uses real OpenGL FBOs to composite `renderOntoSkin` clothing overlays onto a player skin.
 - **`EntityPlayerShapeRenderer` and `EntityShapeRenderer`**: Render 3D character and creature models.
+
+When a test calls `TestClient.RenderDialog` or `RenderDialogs`, Vintage Story draws each `GuiDialog` directly into OpenGL framebuffer `0` (`EnumFrameBuffer.Default`, `ReadBufferMode.Back`) on every OS. `TestClient` offsets Z forward (`+500.0`, advancing by `dialog.ZSize`) so negative-Z elements such as `HudHotbar`'s temporal gear stay inside `OrthoMode`'s clip volume. `GL.ReadPixels` reads the transparent virtual window into memory, scans for the tight bounding box of non-transparent (`alpha > 0`) pixels—avoiding phantom `ElementBounds` margins from `EndClip()`'s `ElementEmptyBounds`, closed titlebar menus, invisible hover text, or oversized tab containers—takes a zero-copy subset view (`SKBitmap.ExtractSubset`) of that rectangle, marks the shared buffer immutable (`SetImmutable()`) so `SKImage.FromBitmap` wraps it without copying, and wraps it in a disposable [RenderedDialog](../src/RenderedDialog.cs) that encodes PNG bytes lazily inside `SavePng`.
 
 ---
 
@@ -334,7 +336,7 @@ For teardown, `TestClient.Dispose()` delegates game-session cleanup to Vintage S
 
 ### Static and `[ThreadStatic]` Client Globals Lifecycle
 
-Because `ClientMain` and Vintage Story's client helpers store state in process-wide and thread-local statics, `TestClient` enforces at most one live instance per process (throwing `InvalidOperationException` on overlapping construction so out-of-order disposal can never corrupt a live client). Sequential tests and repeated `TestClient` instances against one `TestServer` stay isolated because `TestClient` reinitializes each client-only global on startup and resets or clears it in `Dispose()`:
+Because `ClientMain` and Vintage Story's client helpers store state in process-wide and thread-local statics, `TestClient` enforces at most one live instance per process (throwing `InvalidOperationException` on overlapping construction so out-of-order disposal can never corrupt a live client; see [Running Multiple TestClient Instances](user-guide.md#running-multiple-testclient-instances)). Sequential tests and repeated `TestClient` instances against one `TestServer` stay isolated because `TestClient` reinitializes each client-only global on startup and resets or clears it in `Dispose()`:
 
 | Global | Who Reads It | Handling in `TestClient` |
 | --- | --- | --- |
