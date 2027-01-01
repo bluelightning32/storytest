@@ -6,7 +6,7 @@ This document is for StoryTest maintainers fixing bugs or adding new Vintage Sto
 
 ## 1. Architectural Overview
 
-StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance. It replaces only the narrow subsystems incompatible with unit tests and omits unneeded systems and assets for speed. StoryTest also provides a headless client (`TestClient`) that runs real `ClientMain`, `ClientPlatformWindows`, and GLSL shaders against a `TestServer` without a visible window or display server.
+StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance. It replaces only the narrow subsystems incompatible with unit tests and omits unneeded systems and assets for speed. StoryTest also provides a headless client (`TestClient`) that runs real `ClientMain`, `ClientPlatformWindows`, client `ModSystem`s, and GLSL shaders against a `TestServer` without a visible window or display server.
 
 Four architectural layers cooperate to make an ordinary .NET test host behave like a controlled Vintage Story server:
 
@@ -121,6 +121,7 @@ Each fake class documents its full specification in XML doc comments so details 
 | [MockNetClient](../src/MockNetClient.cs) | `TcpNetClient` / `DummyTcpNetClient` | Internal client loopback transport (pairs with `MockNetConnection`) | Direct subclassing |
 | [NoopUdpNetClient](../src/NoopUdpNetClient.cs) | `UdpNetClient` (`UNetClient`) | Stubs client User Datagram Protocol (UDP) sockets | Direct subclassing |
 | [FakeClientPlatform](../src/FakeClientPlatform.cs) | `ClientPlatformWindows` (`sealed`) | Required for headless `TestClient` (via [ForwardClientPlatform](../src/ForwardClientPlatform.cs); stubs OpenAL audio and guards null `crashreporter`/`XPlatInterface`) | Delegation wrapping |
+| [FakeClientSystemModHandler](../src/FakeClientSystemModHandler.cs) | `SystemModHandler` | Required for headless `TestClient` (delegates client mod discovery, built-in loading, and asset filtering to [ModLoaderHelper](../src/ModLoaderHelper.cs)) | Direct subclassing |
 
 ---
 

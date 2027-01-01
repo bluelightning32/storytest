@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 using Delightful.StoryTest.Extensions;
@@ -23,8 +24,9 @@ namespace Delightful.StoryTest;
 /// (<see cref="Api"/>) without a display server or visible window.</para>
 ///
 /// <para>Runs Vintage Story's real <see cref="ClientPlatformWindows"/> (wrapped
-/// in <see cref="FakeClientPlatform"/>) and GLSL shaders on a headless OpenGL
-/// context (<see cref="HeadlessGlContext"/>).</para>
+/// in <see cref="FakeClientPlatform"/>), client <see cref="ModSystem"/>s (via
+/// <see cref="FakeClientSystemModHandler"/>), and GLSL shaders on a headless
+/// OpenGL context (<see cref="HeadlessGlContext"/>).</para>
 /// </summary>
 public class TestClient : IDisposable {
   // Sentinel installed in ScreenManager.Platform after TestClient disposes.
@@ -56,11 +58,13 @@ public class TestClient : IDisposable {
   // out-of-order disposal corrupting a surviving client's global state.
   private static TestClient s_activeClient;
 
+  private readonly TestServer _server;
   private bool _ownsActiveSlot;
   private bool _initializedClientSettings;
   private HeadlessGlContext _glContext;
   private ClientPlatformWindows _realPlatform;
   private FakeClientPlatform _platform;
+  private FakeClientSystemModHandler _modHandler;
   private bool _disposed;
 
   public ClientMain Client { get; private set; }
@@ -84,7 +88,8 @@ public class TestClient : IDisposable {
   /// <summary>
   /// Boots a headless <see cref="ClientMain"/> paired with
   /// <paramref name="server"/>, initializing the headless OpenGL context,
-  /// platform, shaders, and client engine.
+  /// platform, shaders, client engine, allowed client systems, and client mods
+  /// against <paramref name="server"/>'s identification packet.
   /// </summary>
   /// <param name="server">Active <see cref="TestServer"/> to pair with.</param>
   /// <param name="options">Optional client configuration (defaults to
@@ -92,6 +97,7 @@ public class TestClient : IDisposable {
   public TestClient(TestServer server, ClientOptions options = null) {
     ArgumentNullException.ThrowIfNull(server);
     ObjectDisposedException.ThrowIf(server.Server.ShuttingDown, server);
+    _server = server;
     Options = options ?? new ClientOptions();
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(Options.WindowWidth);
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(Options.WindowHeight);
@@ -108,11 +114,12 @@ public class TestClient : IDisposable {
     }
     _ownsActiveSlot = true;
 
-    _ = AddVintageStoryPath.GetValidatedVintageStoryPath();
+    string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
     try {
       ScreenManager screenManager = SimulateClientProgramStart();
-      SimulateScreenManagerStartGame(server, screenManager);
-      ConfigureHeadlessClientMain();
+      SimulateScreenManagerStartGame(screenManager);
+      ConfigureHeadlessClientMain(server.Options, vsPath);
+      LoadClientModsFromServer();
     } catch {
       Dispose();
       throw;
@@ -234,13 +241,12 @@ public class TestClient : IDisposable {
   // real GuiScreenRunningGame.Start() (which runs ClientMain.Start() and
   // GuiScreenRunningGame.Connect()) without loading
   // GuiScreenConnectingToServer.
-  private void SimulateScreenManagerStartGame(TestServer server,
-                                              ScreenManager screenManager) {
+  private void SimulateScreenManagerStartGame(ScreenManager screenManager) {
     // Wait for the server's background BuildServerAssetsPacket task to finish
     // while ClientSystemStartup.instance is still null, so it cannot
     // short-circuit packets directly into ClientSystemStartup via
     // DummyNetConnection.
-    server.WaitForServerAssetsPacket();
+    _server.WaitForServerAssetsPacket();
 
     HeadlessRunningGameScreen screen = new(screenManager);
     Client = screen.RunningGame;
@@ -259,9 +265,13 @@ public class TestClient : IDisposable {
   // (ClientMain.Start() + GuiScreenRunningGame.Connect()): stops and joins the
   // 8 idle background ClientThread workers, swaps the unconnected
   // TcpNetClient/UdpNetClient for loopback transport, re-freezes the
-  // deterministic clock and RNG, and stubs out GeneralPacketHandler's ping
-  // handler.
-  private void ConfigureHeadlessClientMain() {
+  // deterministic clock and RNG, stubs out GeneralPacketHandler's ping handler,
+  // substitutes FakeClientSystemModHandler via MaybeReplaceClientSystem,
+  // filters Client.clientSystems via ClientOptions.AllowSystems / DenySystems
+  // (mirroring TestServer.OnBeginInitialization), and unregisters/disposes
+  // excluded systems' tick listeners and renderers.
+  private void ConfigureHeadlessClientMain(ServerOptions serverOptions,
+                                           string vsPath) {
     // Stop and join all 8 background ClientThread OS threads spawned inline by
     // ClientMain.Start() (all 8 are idle no-ops before connect/world load;
     // TcpNetClient.ReadMessage() returns null while unconnected).
@@ -298,6 +308,109 @@ public class TestClient : IDisposable {
     // PingReply packets when stepping ticks).
     Client.PacketHandlers[Packet_ServerIdEnum.Ping] =
         _ => {};
+
+    ClientSystem[] originalSystems = Systems;
+    List<ClientSystem> newSystems = [];
+    HashSet<object> excludedTargets = new(ReferenceEqualityComparer.Instance);
+    bool excludeOit = false;
+    for (int i = 0; i < originalSystems.Length; ++i) {
+      MaybeReplaceClientSystem(serverOptions, vsPath, ref originalSystems[i]);
+      ClientSystem system = originalSystems[i];
+      if (Options.IsClientSystemAllowed(system.GetType())) {
+        newSystems.Add(system);
+        if (system is SystemSoundEngine) {
+          // Keep SystemSoundEngine so its real OnBlockTexturesLoaded() loads
+          // sounds/soundconfig.json, while unregistering its reverb-scanning
+          // tick listeners (TyronThreadPool scanReverbnessOffthread) and
+          // Before audio-listener renderer below.
+          excludedTargets.Add(system);
+        }
+      } else {
+        excludedTargets.Add(system);
+        if (system is SystemMusicEngine) {
+          // Cancel MusicEngineCts before removing SystemMusicEngine so
+          // ClientSystemStartup.StartSlowLoadingMusicAndSounds() (which calls
+          // Client.MusicEngine.Initialise_SeparateThread() without a null
+          // check) starts a trackLoader that exits immediately on the
+          // cancelled token without decoding audio. Keep Client.MusicEngine
+          // non-null until Dispose() so StartSlowLoadingMusicAndSounds() does
+          // not throw.
+          Client.MusicEngineCts?.Cancel();
+          Client.eventManager.TrackStarter = null;
+          Client.eventManager.TrackStarterLoaded = null;
+          Client.eventManager.CurrentTrackSupplier = null;
+        } else if (system is SystemRenderDecals) {
+          Client.decalSystem = null;
+        } else if (system is SystemRenderOITLayers) {
+          excludeOit = true;
+        }
+        system.Dispose(Client);
+      }
+    }
+
+    Systems = [..newSystems];
+    Client.eventManager.RemoveGameTickListenersForTargets(excludedTargets);
+    foreach (List<RenderHandler> stageRenderers in Client.eventManager
+                 .renderersByStage) {
+      stageRenderers.RemoveAll(
+          rh => IsExcludedRenderer(rh.Renderer, excludedTargets, excludeOit));
+    }
+  }
+
+  private void MaybeReplaceClientSystem(ServerOptions serverOptions,
+                                        string vsPath,
+                                        ref ClientSystem clientSystem) {
+    if (clientSystem.GetType() == typeof(SystemModHandler)) {
+      clientSystem.Dispose(Client);
+      _modHandler = new FakeClientSystemModHandler(Client, serverOptions,
+                                                   Options, vsPath);
+      Client.modHandler = _modHandler;
+      clientSystem = _modHandler;
+    }
+  }
+
+  // In a live connection, ServerIdentification triggers
+  // ClientSystemStartup.HandleServerIdent() (loading client mods and running
+  // StartPre, Start, and AssetsLoaded) and ServerReady triggers
+  // HandleServerReady() (cataloging sounds, running ModRunPhase.Normal /
+  // StartClientSide, reloading shaders, and sending RequestJoin). Because this
+  // client does not connect a player or send ServerAssets/ServerReady, feed
+  // ServerIdentification directly into HandleServerIdent() and run sound
+  // cataloging and ModRunPhase.Normal directly.
+  private void LoadClientModsFromServer() {
+    // Runs HandleServerIdent() -> FakeClientSystemModHandler.
+    // OnServerIdentificationReceived() and AfterAssetsLoaded(), marking client
+    // assets ready for block/item/entity shape loading without starting
+    // background threads (those only start once a ServerAssets packet also
+    // arrives).
+    Client.PacketHandlers[Packet_ServerIdEnum.ServerIdentification](
+        _server.Server.CreatePacketIdentification(
+            controlServerPrivilege: false));
+    // Indexes sound asset paths synchronously in ScreenManager.soundAudioData;
+    // passing null omits the StartSlowLoadingSoundsWhenReady callback that
+    // would decode .ogg files on a background thread.
+    ScreenManager.CatalogSounds(null);
+    // Runs ModSystem.StartClientSide (normally called by HandleServerReady()
+    // before SendRequestJoin()).
+    _modHandler?.RunModPhase(ModRunPhase.Normal);
+  }
+
+  private static bool IsExcludedRenderer(IRenderer renderer,
+                                         HashSet<object> excludedTargets,
+                                         bool excludeOit) {
+    if (renderer == null) {
+      return false;
+    }
+    if (excludedTargets.Contains(renderer)) {
+      return true;
+    }
+    if (renderer is DummyRenderer dummy && dummy.action?.Target != null &&
+        excludedTargets.Contains(dummy.action.Target)) {
+      return true;
+    }
+    return excludeOit &&
+           renderer is SystemRenderOITLayers.BeforeOIT or
+               SystemRenderOITLayers.AfterOIT;
   }
 
   /// <summary>
