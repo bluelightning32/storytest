@@ -531,8 +531,8 @@ public class ServerOptions {
     }
   }
 
-  private static bool IsTypeAllowed(Type type, List<Type> allowList,
-                                    List<Type> denyList) {
+  internal static bool IsTypeAllowed(Type type, List<Type> allowList,
+                                     List<Type> denyList) {
     foreach (Type allowed in allowList) {
       if (allowed.IsAssignableFrom(type)) {
         return true;
