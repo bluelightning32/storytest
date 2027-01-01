@@ -22,27 +22,16 @@ public class VanillaModSystemsTest {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json"];
     using TestServer server = new(options);
-    server.SetChunkDBThreadPaused(true);
 
-    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
-    server.LoadChunksInline();
-
-    Block granite =
-        server.World.GetBlock(new AssetLocation("game:rock-granite"));
     // Build a hollow 3x3x3 granite cube centered at (10, 10, 10).
-    for (int x = 9; x <= 11; ++x) {
-      for (int y = 9; y <= 11; ++y) {
-        for (int z = 9; z <= 11; ++z) {
-          int blockId = (x == 10 && y == 10 && z == 10) ? 0 : granite.Id;
-          server.World.BlockAccessor.SetBlock(blockId, new BlockPos(x, y, z));
-        }
-      }
-    }
+    BlockPos interior = new(10, 10, 10);
+    server.FillBlocks(new Cuboidi(new BlockPos(9, 9, 9), 3),
+                      "game:rock-granite");
+    server.World.BlockAccessor.SetBlock(0, interior);
 
     RoomRegistry rooms = server.Api.ModLoader.GetModSystem<RoomRegistry>();
     Assert.IsNotNull(rooms);
 
-    BlockPos interior = new(10, 10, 10);
     Room enclosed = rooms.GetRoomForPosition(interior);
     Assert.IsNotNull(enclosed);
     Assert.AreEqual(0, enclosed.ExitCount);
@@ -65,22 +54,11 @@ public class VanillaModSystemsTest {
     ServerOptions options = ServerOptions.EmptyWorld();
     options.AllowedBlockFiles = ["rock.json"];
     using TestServer server = new(options);
-    server.SetChunkDBThreadPaused(true);
 
-    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
-    server.LoadChunksInline();
-
-    Block granite =
-        server.World.GetBlock(new AssetLocation("game:rock-granite"));
-    // Clear above and lay a solid granite floor at y = 5 from x=2..12, z=2..6.
-    for (int x = 2; x <= 12; ++x) {
-      for (int z = 2; z <= 6; ++z) {
-        server.World.BlockAccessor.SetBlock(granite.Id, new BlockPos(x, 5, z));
-        for (int y = 6; y <= 8; ++y) {
-          server.World.BlockAccessor.SetBlock(0, new BlockPos(x, y, z));
-        }
-      }
-    }
+    // Lay a solid granite floor at y = 5 (x=2..12, z=2..6) and clear air above
+    // (y=6..8).
+    server.FillBlocks(new Cuboidi(2, 5, 2, 13, 6, 7), "game:rock-granite");
+    server.FillBlocks(new Cuboidi(2, 6, 2, 13, 9, 7), "game:air");
 
     PathfindSystem pathfinder =
         server.Api.ModLoader.GetModSystem<PathfindSystem>();
@@ -297,9 +275,6 @@ public class VanillaModSystemsTest {
     using TestServer server = new(options);
     server.SetChunkDBThreadPaused(true);
 
-    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
-    server.LoadChunksInline();
-
     // A new Vintage Story server starts at 08:00
     // (SaveGame.GetTotalGameSecondsStart() = 28,800 s + 4 months). In
     // wolf-adult.json, the wolf's Sleep task runs during 01:00-03:00 and
@@ -311,8 +286,6 @@ public class VanillaModSystemsTest {
     server.Server.GameWorldCalendar.SetDayTime(4f);
     Assert.AreEqual(4f, server.World.Calendar.HourOfDay, 0.01f);
 
-    Block granite =
-        server.World.GetBlock(new AssetLocation("game:rock-granite"));
     // Place the unoriented "empty" fence variant and let
     // BlockFence.OnNeighbourBlockChange auto-orient sides and corners.
     Block fence = server.World.GetBlock(
@@ -344,14 +317,12 @@ public class VanillaModSystemsTest {
     //   O = Creative-mode observer outside the pen at (20.5, 3, 12.5)
     const int minWall = 10;
     const int maxWall = 15;
-    for (int x = minWall - 1; x <= maxWall + 1; ++x) {
-      for (int z = minWall - 1; z <= maxWall + 1; ++z) {
-        server.World.BlockAccessor.SetBlock(granite.Id, new BlockPos(x, 2, z));
-        for (int y = 3; y <= 6; ++y) {
-          server.World.BlockAccessor.SetBlock(0, new BlockPos(x, y, z));
-        }
-      }
-    }
+    server.FillBlocks(
+        new Cuboidi(minWall - 1, 2, minWall - 1, maxWall + 2, 3, maxWall + 2),
+        "game:rock-granite");
+    server.FillBlocks(
+        new Cuboidi(minWall - 1, 3, minWall - 1, maxWall + 2, 7, maxWall + 2),
+        "game:air");
 
     // Build a 2-block-tall wooden fence perimeter enclosing a 4x4 pen
     // (x=11..14, z=11..14) so the faster hare cannot outrun the wolf.

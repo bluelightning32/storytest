@@ -295,22 +295,16 @@ public class TestServerTest {
     using TestServer server = new(options);
     server.SetChunkDBThreadPaused(true);
 
-    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
-    server.LoadChunksInline();
-
-    Block oakLog =
-        server.World.GetBlock(new AssetLocation("game:log-placed-oak-ud"));
     Block granite =
         server.World.GetBlock(new AssetLocation("game:rock-granite"));
-    Assert.IsNotNull(oakLog);
     Assert.IsNotNull(granite);
 
     // Step 1: Build a 2-log platform.
     BlockPos standLogPos = new(4, 1, 4);
     BlockPos targetLogPos = new(5, 1, 4);
     BlockPos placePos = new(5, 2, 4);
-    server.World.BlockAccessor.SetBlock(oakLog.Id, standLogPos);
-    server.World.BlockAccessor.SetBlock(oakLog.Id, targetLogPos);
+    Block oakLog = server.FillBlocks(new Cuboidi(4, 1, 4, 6, 2, 5),
+                                     "game:log-placed-oak-ud");
 
     // Listen for the server's inventory update confirming the player received
     // the granite block, then reply with a block-placement packet targeting the
@@ -356,5 +350,50 @@ public class TestServerTest {
         0, server.World.BlockAccessor.GetBlock(new BlockPos(4, 2, 4)).Id);
     Assert.AreEqual(oakLog, server.World.BlockAccessor.GetBlock(standLogPos));
     Assert.AreEqual(oakLog, server.World.BlockAccessor.GetBlock(targetLogPos));
+  }
+
+  [TestMethod]
+  public void FillBlocksPlacesCuboidAndRejectsUnknownBlockCode() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json"];
+    using TestServer server = new(options);
+
+    // FillBlocks automatically loads unloaded chunk column (0, 0).
+    Cuboidi region = new(2, 1, 3, 5, 3, 5);
+    Block granite = server.FillBlocks(region, "game:rock-granite");
+    Assert.AreEqual(new AssetLocation("game:rock-granite"), granite.Code);
+
+    // Every position inside [2,5) x [1,3) x [3,5) is filled; max bounds are
+    // exclusive and remain air.
+    Assert.AreEqual(granite.Id, server.World.BlockAccessor.GetBlockId(
+                                    new BlockPos(2, 1, 3)));
+    Assert.AreEqual(granite.Id, server.World.BlockAccessor.GetBlockId(
+                                    new BlockPos(4, 2, 4)));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(5, 1, 3)));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(2, 3, 3)));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(2, 1, 5)));
+
+    // Straddling a chunk boundary automatically loads all 4 overlapping chunk
+    // columns ((0,0), (1,0), (0,1), (1,1)).
+    Cuboidi crossChunk = new(31, 1, 31, 33, 2, 33);
+    server.FillBlocks(crossChunk, "game:rock-granite");
+    Assert.AreEqual(granite.Id, server.World.BlockAccessor.GetBlockId(
+                                    new BlockPos(31, 1, 31)));
+    Assert.AreEqual(granite.Id, server.World.BlockAccessor.GetBlockId(
+                                    new BlockPos(32, 1, 32)));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(33, 1, 31)));
+
+    server.FillBlocks(region, "game:air");
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(2, 1, 3)));
+    Assert.AreEqual(
+        0, server.World.BlockAccessor.GetBlockId(new BlockPos(4, 2, 4)));
+
+    Assert.ThrowsExactly<ArgumentException>(
+        () => server.FillBlocks(region, "game:does-not-exist"));
   }
 }

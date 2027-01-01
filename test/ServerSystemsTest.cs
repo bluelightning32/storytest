@@ -184,17 +184,9 @@ public class ServerSystemsTest {
     using TestServer server = new(options);
     server.SetChunkDBThreadPaused(true);
 
-    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
-    server.LoadChunksInline();
-
+    // Place a solid 3x1x3 floor at y = 2 so the dropped item falls onto it.
     Block granite =
-        server.World.GetBlock(new AssetLocation("game:rock-granite"));
-    // Place a solid floor at y = 2 so the dropped item falls onto it.
-    for (int x = 1; x <= 3; ++x) {
-      for (int z = 1; z <= 3; ++z) {
-        server.World.BlockAccessor.SetBlock(granite.Id, new BlockPos(x, 2, z));
-      }
-    }
+        server.FillBlocks(new Cuboidi(1, 2, 1, 4, 3, 4), "game:rock-granite");
 
     // Connect an online player nearby (outside item pickup range) so
     // PhysicsManager marks the dropped item as tracked and simulates gravity

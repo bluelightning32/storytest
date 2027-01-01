@@ -478,6 +478,7 @@ Assert.AreEqual(granite, server.World.BlockAccessor.GetBlock(pos));
 - **`LoadChunksInline()`**: Processes queued chunk load requests synchronously on the test thread and runs their `OnLoaded` callbacks before returning, temporarily pausing background chunk loading if it was running.
 - **`SaveGameInline()`**: Runs a world save immediately on the test thread and writes modified chunks into StoryTest's in-memory save storage. Call `SaveGameInline()` before `UnloadChunkColumn` to test save/unload/reload persistence.
 - **`RunMainTasksUntil(int timeoutMillis, Func<bool> cond)`**: Repeatedly runs queued main-thread callbacks until `cond()` returns `true` or `timeoutMillis` elapses. Use this when waiting for asynchronous work such as block lighting updates or `PathfindingAsync` requests.
+- **`FillBlocks(Cuboidi area, string blockCode)`**: Fills a cuboid region using `Cuboidi`'s half-open `[Min, Max)` bounds (inclusive of `Min`, exclusive of `Max`), automatically loading any unloaded overlapping chunk columns synchronously before filling, and returns the resolved `Block`. Pass a block code such as `"game:rock-granite"` or `"game:air"`; throws `ArgumentException` if the block code is not loaded.
 
 ### Stepping Server Ticks Deterministically
 

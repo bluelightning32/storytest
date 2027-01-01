@@ -705,6 +705,63 @@ public class TestServer : IDisposable {
     }
   }
 
+  /// <summary>
+  /// Fills every block position inside <paramref name="area"/> with the block
+  /// identified by <paramref name="blockCode"/> (for example,
+  /// <c>"game:rock-granite"</c> or <c>"game:air"</c>). Uses
+  /// <see cref="Cuboidi"/>'s standard half-open bounds
+  /// (<c>[MinX, MaxX) × [MinY, MaxY) × [MinZ, MaxZ)</c>, matching
+  /// <see cref="Cuboidi.Contains(int, int, int)"/> and
+  /// <see cref="Cuboidi.Volume"/>). Automatically loads any unloaded chunk
+  /// columns overlapping <paramref name="area"/> synchronously on the test
+  /// thread.
+  /// </summary>
+  /// <param name="area">Half-open block region to fill.</param>
+  /// <param name="blockCode">Asset code of the block to place.</param>
+  /// <returns>The resolved <see cref="Block"/> placed across
+  /// <paramref name="area"/>.</returns>
+  public Block FillBlocks(Cuboidi area, string blockCode) {
+    ArgumentNullException.ThrowIfNull(area);
+    ArgumentException.ThrowIfNullOrWhiteSpace(blockCode);
+
+    Block block = World.GetBlock(new AssetLocation(blockCode)) ??
+                  throw new ArgumentException(
+                      $"Block '{blockCode}' was not found in the server " +
+                          "world. Check the block code and " +
+                          "ServerOptions.AllowedBlockFiles.",
+                      nameof(blockCode));
+
+    if (area.MinX >= area.MaxX || area.MinY >= area.MaxY ||
+        area.MinZ >= area.MaxZ) {
+      return block;
+    }
+
+    int chunkSize = Api.WorldManager.ChunkSize;
+    int minChunkX = (int)Math.Floor((double)area.MinX / chunkSize);
+    int maxChunkX = (int)Math.Floor((double)(area.MaxX - 1) / chunkSize);
+    int minChunkZ = (int)Math.Floor((double)area.MinZ / chunkSize);
+    int maxChunkZ = (int)Math.Floor((double)(area.MaxZ - 1) / chunkSize);
+
+    bool prevPaused = SetChunkDBThreadPaused(true);
+    try {
+      Api.WorldManager.LoadChunkColumnPriority(minChunkX, minChunkZ, maxChunkX,
+                                               maxChunkZ);
+      LoadChunksInline();
+    } finally {
+      SetChunkDBThreadPaused(prevPaused);
+    }
+
+    BlockPos pos = new(0);
+    for (int x = area.MinX; x < area.MaxX; x++) {
+      for (int y = area.MinY; y < area.MaxY; y++) {
+        for (int z = area.MinZ; z < area.MaxZ; z++) {
+          World.BlockAccessor.SetBlock(block.Id, pos.Set(x, y, z));
+        }
+      }
+    }
+    return block;
+  }
+
   public T GetServerSystem<T>() {
     ServerSystem[] systems = Server.Systems;
 
