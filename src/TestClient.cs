@@ -72,6 +72,7 @@ public class TestClient : IDisposable {
   private ClientPlatformWindows _realPlatform;
   private FakeClientPlatform _platform;
   private FakeClientSystemModHandler _modHandler;
+  private SystemRenderEntities _renderEntities;
   private SystemMouseInWorldInteractions _mouseInWorld;
   private Action<GuiDialog> _onDialogOpenedHandler;
   private Action<GuiDialog> _onDialogClosedHandler;
@@ -375,6 +376,8 @@ public class TestClient : IDisposable {
           // tick listeners (TyronThreadPool scanReverbnessOffthread) and
           // Before audio-listener renderer below.
           excludedTargets.Add(system);
+        } else if (system is SystemRenderEntities renderEntities) {
+          _renderEntities = renderEntities;
         } else if (system is SystemMouseInWorldInteractions mouseInWorld) {
           _mouseInWorld = mouseInWorld;
         }
@@ -1258,6 +1261,7 @@ public class TestClient : IDisposable {
     int winH = _platform.WindowSize.Height;
     _glContext.MakeCurrent();
 
+    PrepareEntitiesForGuiRender();
     SimulateScreenManagerRenderGui(list, winW, winH);
     using SKBitmap fullFrame = SimulateGrabScreenshot(winW, winH);
     using SKBitmap cropped = CropToVisiblePixels(fullFrame);
@@ -1271,6 +1275,25 @@ public class TestClient : IDisposable {
     // cropped's strided view without copying the pixels.
     cropped.SetImmutable();
     return new RenderedDialog(SKImage.FromBitmap(cropped));
+  }
+
+  private void PrepareEntitiesForGuiRender() {
+    if (Client.EntityPlayer == null || _renderEntities == null) {
+      return;
+    }
+
+    // Calls Vintage Story's real SystemRenderEntities.OnBeforeRender(0f) so
+    // EntityRenderer.BeforeRender (triggering TesselateShape when !ShapeFresh)
+    // and AnimationManager.OnClientFrame (updating TpAnimManager joint
+    // matrices) execute natively without triggering unrelated
+    // EnumRenderStage.Before listeners (such as player physics or weather).
+    _renderEntities.OnBeforeRenderInternal(0f);
+
+    // EntityShapeRenderer.TesselateShape() sets EntityPlayer.tesselating = true
+    // synchronously inside OnTesselation(), tessellates on TyronThreadPool, and
+    // enqueues "uploadentitymesh" onto Client.MainThreadTasks (which uploads
+    // thirdPersonMeshRef and then calls OnTesselated() to clear tesselating).
+    RunMainTasksUntil(5000, () => !Client.EntityPlayer.Tesselating);
   }
 
   // Simulates ScreenManager.Render()'s 2D overlay pass setup on a clean

@@ -383,6 +383,26 @@ public class TestClientTest {
             .SingleOrDefault();
     Assert.IsNotNull(createDialog);
     Assert.IsTrue(createDialog.IsOpened());
+    string pngPath = RenderedDialogPath("create-character.png");
+    using RenderedDialog rendered =
+        unskipped.RenderDialogToPng(createDialog, pngPath);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(300, rendered.Width);
+    Assert.IsGreaterThan(300, rendered.Height);
+    AssertTightlyCropped(rendered);
+    // Whole dialog typically has ~9,400 distinct colors (~8,950 from the
+    // textured dialog chrome, swatches, and anti-aliased text alone).
+    Assert.IsGreaterThan(4000, rendered.CountDistinctColors());
+
+    // Check the 3D Seraph preview inset directly: the empty inset has only
+    // ~30 dark-brown shades vs ~460+ colors when the randomized Seraph renders.
+    HashSet<RgbaColor> previewColors = [];
+    for (int y = 75; y <= 505; y++) {
+      for (int x = 248; x <= 495; x++) {
+        previewColors.Add(rendered.GetPixel(x, y));
+      }
+    }
+    Assert.IsGreaterThan(150, previewColors.Count);
     AssertNoErrors(server, unskipped);
   }
 
@@ -600,6 +620,120 @@ public class TestClientTest {
 
     rendered.Dispose();
     Assert.ThrowsExactly<ObjectDisposedException>(() => _ = rendered.Width);
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void OpeningCharacterDialogRendersCharacterAndClothingTabToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    options.AllowedItemFiles = [
+      "upperbody.json", "upperbodyover.json", "lowerbody.json", "foot.json",
+      "hand.json"
+    ];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 5, 2, 5), "game:rock-granite");
+
+    ClientOptions clientOptions =
+        new() { PlayerName = "tester", PlayerUid = "uid-tester",
+                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) };
+    using TestClient client = new(server, clientOptions);
+
+    // Equip the Commoner starter outfit and deterministic Seraph appearance.
+    CharacterSystem charSystem =
+        server.Api.ModLoader.GetModSystem<CharacterSystem>();
+    Assert.IsNotNull(charSystem);
+    charSystem.setCharacterClass(client.ServerPlayer.Entity, "commoner",
+                                 initializeGear: true);
+    EntityBehaviorExtraSkinnable skinnable =
+        client.ServerPlayer.Entity.GetBehavior<EntityBehaviorExtraSkinnable>();
+    Assert.IsNotNull(skinnable);
+    skinnable.selectSkinPart("baseskin", "skin1", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("eyecolor", "citron", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("underwear", "twopiece", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("hairbase", "layered", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("hairextra", "none", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("haircolor", "eerieblack", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("facialexpression", "neutral",
+                             retesselateShape: false, playVoice: false);
+    skinnable.selectSkinPart("mustache", "none", retesselateShape: false,
+                             playVoice: false);
+    skinnable.selectSkinPart("beard", "none", retesselateShape: false,
+                             playVoice: false);
+    client.ServerPlayer.Entity.WatchedAttributes.MarkPathDirty("skinConfig");
+
+    client.SyncWithServer(5);
+
+    GuiDialogCharacterBase openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogCharacterBase charDialog) {
+        openedDialog = charDialog;
+      }
+    };
+
+    GuiDialogCharacterBase characterDialog =
+        client.FindDialog<GuiDialogCharacterBase>();
+    Assert.IsNotNull(characterDialog);
+    Assert.IsTrue(client.TriggerHotKey("characterdialog"));
+
+    Assert.IsNotNull(openedDialog,
+                     "Expected opening the character dialog to raise " +
+                         "DialogOpened.\nServer errors:\n" +
+                         server.Logger.FormatCapturedLogs() +
+                         "\nClient errors:\n" +
+                         client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    IInventory characterInv =
+        client.World.Player.InventoryManager.GetOwnInventory("character");
+    Assert.IsNotNull(characterInv);
+    Assert.HasCount(15, characterInv);
+    int equippedCount = characterInv.Count(slot => !slot.Empty);
+    Assert.AreEqual(5, equippedCount,
+                    "Expected all 5 Commoner clothing items to be equipped.");
+
+    string pngPath = RenderedDialogPath("character-dialog.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    // Full layout is 698x567 at GuiScale 1.0 (Character panel alone is
+    // ~415x375), so >650 width verifies the Stats window to the right is
+    // included and >500 height verifies the Environment window below is
+    // included.
+    Assert.IsGreaterThan(650, rendered.Width);
+    Assert.IsGreaterThan(500, rendered.Height);
+    AssertTightlyCropped(rendered);
+    // Whole dialog typically has ~12,400 distinct colors (~11,800 from the
+    // textured dialog chrome, anti-aliased text, and clothing icons alone).
+    Assert.IsGreaterThan(5000, rendered.CountDistinctColors());
+
+    // Check the 3D Seraph preview inset directly: the Seraph adds only ~660
+    // unique colors to the whole dialog, whereas inside its inset
+    // (x=148..325, y=75..360) the empty background has only ~46 dark-brown
+    // shades (0 pixels with B > R) vs ~800 colors and ~5,700 cool (B > R)
+    // skin/eye pixels when the Seraph renders.
+    HashSet<RgbaColor> previewColors = [];
+    int coolPixels = 0;
+    for (int y = 75; y <= 360; y++) {
+      for (int x = 148; x <= 325; x++) {
+        RgbaColor px = rendered.GetPixel(x, y);
+        previewColors.Add(px);
+        if (px.B > px.R) {
+          coolPixels++;
+        }
+      }
+    }
+    Assert.IsGreaterThan(200, previewColors.Count);
+    Assert.IsGreaterThan(1000, coolPixels);
 
     AssertNoErrors(server, client);
   }
