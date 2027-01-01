@@ -1,15 +1,9 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Reflection;
 
-using Mono.Cecil;
-
 using Vintagestory.API.Common;
-using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 using Vintagestory.Common;
-using Vintagestory.GameContent;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
@@ -25,15 +19,10 @@ namespace Delightful.StoryTest;
 /// <c>GamePaths.Binaries</c> points to the test output directory instead of the
 /// Vintage Story installation directory.</para>
 ///
-/// <para>Redirects <c>APP_CONTEXT_BASE_DIRECTORY</c> to
-/// <c>$(VINTAGE_STORY)</c> while constructing <see cref="ModLoader"/>,
-/// explicitly loads built-in Vintage Story mods (including optional
-/// <c>VSCreativeMod</c>) without double-loading copied DLLs, wraps vanilla
-/// origins in <see cref="FilterOrigin"/>, filters <see cref="ModSystem"/>s
-/// according to <see cref="ServerOptions"/>, optionally runs <c>Lang.Load</c>,
-/// skips offline ModDB HTTP safety-list fetches during
-/// <see cref="OnBeginConfiguration"/>, and omits <c>BaseDirectory/..</c> when
-/// <c>modinfo.json</c> is absent.</para>
+/// <para>Delegates shared mod discovery, built-in loading, and asset filtering
+/// to <see cref="ModLoaderHelper"/>, skips offline ModDB HTTP safety-list
+/// fetches during <see cref="OnBeginConfiguration"/>, and runs the server mod
+/// lifecycle phases.</para>
 /// </summary>
 // Sealed to satisfy RCS1225 (private constructor).
 sealed class FakeServerSystemModHandler : ServerSystemModHandler {
@@ -93,126 +82,27 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
   }
 
   public override void OnLoadAssets() {
-    // AppDomain.CurrentDomain.BaseDirectory points to something like
-    // "source/test/bin/Debug/net10.0". The mod loader expects mods to either be
-    // in zip files or subdirectories with a modinfo.json. When a mod test
-    // project copies its modinfo.json into the output directory, adding its
-    // parent directory to the search path causes ModLoader.LoadModInfos to view
-    // net10.0 as the mod's subdirectory and load the project DLL from there.
-    // Skip adding the parent directory when no modinfo.json is present (such as
-    // in StoryTest's own self-tests) so ModLoader does not log a spurious
-    // "Missing modinfo.json" error.
-    bool hasModInfo = File.Exists(
-        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "modinfo.json"));
-    string[] modSearchPaths =
-        hasModInfo ? [Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")]
-                   : [];
-    if (!hasModInfo) {
-      _server.Api.Logger.Notification(
-          "No modinfo.json found in {0}; skipping test output directory from " +
-              "mod discovery.",
-          AppDomain.CurrentDomain.BaseDirectory);
-    }
-
-    // The ModLoader constructor calls the ModCompilationContext constructor.
-    // That constructor loads some VS DLLs. It loads them from
-    // GamePaths.Binaries, which is hardcoded to
-    // AppDomain.CurrentDomain.BaseDirectory, expecting that to be the
-    // VS installation directory. AppDomain.CurrentDomain.BaseDirectory can be
-    // set with `AppDomain.CurrentDomain.SetData` or `AppContext.SetData`.
-    // `AppContext.SetData` is preferred because it was introduced later.
-    AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", _vsPath);
-    Loader = new(_server.Api, modSearchPaths, _server.progArgs.TraceLog);
-    // Reset the AppDomain.CurrentDomain.BaseDirectory.
-    AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", null);
+    Loader = ModLoaderHelper.CreateModLoader(_server.Api, _vsPath,
+                                             _server.progArgs.TraceLog,
+                                             logSkippedSearchPath: true);
 
     FieldInfo modLoaderField = _server.Api.GetType().GetField(
         "modLoader", BindingFlags.Instance | BindingFlags.NonPublic);
     modLoaderField.SetValue(_server.Api, Loader);
 
-    List<Assembly> builtinAssemblies = [
-      typeof(Vintagestory.ServerMods.Core).Assembly,
-      typeof(SurvivalCoreSystem).Assembly
-    ];
-    if (_options.LoadCreativeMod) {
-      string creativeDll = Path.Combine(_vsPath, "Mods", "VSCreativeMod.dll");
-      builtinAssemblies.Add(Assembly.LoadFrom(creativeDll));
-    }
-
-    MethodInfo loadModInfoFromModInfoAttribute =
-        typeof(ModContainer)
-            .GetMethod("LoadModInfoFromModInfoAttribute",
-                       BindingFlags.Instance | BindingFlags.NonPublic);
-    PropertyInfo infoProperty = typeof(Mod).GetProperty("Info");
-    List<ModContainer> mods = [];
-    foreach (Assembly modAssembly in builtinAssemblies) {
-      ModInfoAttribute info =
-          modAssembly.GetCustomAttribute<ModInfoAttribute>();
-
-      ModContainer modContainer =
-          new(new FileInfo(modAssembly.Location), _server.Api.Logger, true);
-      object[] args =
-          [info, new List<Vintagestory.API.Common.ModDependency>(), null];
-      ModInfo modInfo =
-          (ModInfo)loadModInfoFromModInfoAttribute.Invoke(modContainer, args);
-      infoProperty.GetSetMethod(true).Invoke(modContainer, [modInfo]);
-      mods.Add(modContainer);
-    }
-    // Add the project's mod to the list.
-    List<ModContainer> discoveredMods = Loader.LoadModInfos();
-    // In case the Vintage Story mods were copied to the test directory, remove
-    // them from the discovered mods. Any builtin VS mods are explicitly loaded
-    // above.
-    foreach (ModContainer mod in discoveredMods) {
-      mod.Unpack(Loader.UnpackPath);
-      mod.AssemblyFiles.RemoveAll(AssemblyHasModInfoAttribute);
-    }
-    mods.AddRange(discoveredMods);
-
-    Loader.LoadMods(mods);
-
-    FieldInfo enabledSystemsField = Loader.GetType().GetField(
-        "enabledSystems", BindingFlags.Instance | BindingFlags.NonPublic);
-    List<ModSystem> enabledSystems =
-        (List<ModSystem>)enabledSystemsField.GetValue(Loader);
-    enabledSystems.RemoveAll(
-        (ModSystem system) => !_options.IsModSystemAllowed(system.GetType()));
+    ModLoaderHelper.LoadAndFilterMods(Loader, _server.Api.Logger, _vsPath,
+                                      _options.LoadCreativeMod,
+                                      _options.IsModSystemAllowed);
 
     Loader.RunModPhase(ModRunPhase.Pre);
 
-    for (int i = 0; i < _server.AssetManager.CustomModOrigins.Count; ++i) {
-      _server.AssetManager.CustomModOrigins[i] =
-          new FilterOrigin(_server.AssetManager.CustomModOrigins[i],
-                           _options.ResolveAllowLists());
-    }
-    foreach (string path in _options.ResolvePaths()) {
-      _server.AssetManager.CustomAppOrigins.Add(new FolderOrigin(path));
-    }
-    _server.AssetManager.AddExternalAssets(_server.Api.Logger, Loader);
+    ModLoaderHelper.WrapOriginsAndLoadAssets(
+        _server.AssetManager, Loader, _server.Api.Logger,
+        _options.ResolveAllowLists(), _options.ResolvePaths(),
+        _options.LoadLang, _server.Config.ServerLanguage);
 
-    if (_options.LoadLang) {
-      foreach (KeyValuePair<string, ITranslationService> language in Lang
-                   .AvailableLanguages) {
-        language.Value.Invalidate();
-      }
-      Lang.Load(ServerMain.Logger, _server.AssetManager,
-                _server.Config.ServerLanguage);
-    }
     Loader.RunModPhase(ModRunPhase.Start);
-
     Loader.RunModPhase(ModRunPhase.AssetsLoaded);
     OnLoadAssetsDone?.Invoke();
-  }
-
-  private static bool AssemblyHasModInfoAttribute(string path) {
-    AssemblyDefinition assemblyDefinition =
-        AssemblyDefinition.ReadAssembly(path);
-    foreach (CustomAttribute attribute in assemblyDefinition.CustomAttributes) {
-      if (attribute.AttributeType.FullName ==
-          typeof(ModInfoAttribute).FullName) {
-        return true;
-      }
-    }
-    return false;
   }
 }

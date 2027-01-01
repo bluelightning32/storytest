@@ -107,7 +107,7 @@ Each fake class documents its full specification in XML doc comments so details 
 | --- | --- | --- | --- |
 | [FakeServerSystemHeartbeat](../src/FakeServerSystemHeartbeat.cs) | `ServerSystemHeartbeat` | Required in Tiers 1–5 | Direct subclassing |
 | [FakeServerSystemLoadConfig](../src/FakeServerSystemLoadConfig.cs) | `ServerSystemLoadConfig` | Required in Tiers 1–5 | Direct subclassing |
-| [FakeServerSystemModHandler](../src/FakeServerSystemModHandler.cs) | `ServerSystemModHandler` | Required in Tiers 1–5 | Direct subclassing |
+| [FakeServerSystemModHandler](../src/FakeServerSystemModHandler.cs) | `ServerSystemModHandler` | Required in Tiers 1–5 (delegates shared mod discovery, built-in loading, and asset filtering to [ModLoaderHelper](../src/ModLoaderHelper.cs)) | Direct subclassing |
 | [FakeServerSystemLoadAndSaveGame](../src/FakeServerSystemLoadAndSaveGame.cs) | `ServerSystemLoadAndSaveGame` (`internal`) | Required in Tiers 1–5 | Delegation wrapping |
 | [FakeGameDbConnection](../src/FakeGameDbConnection.cs) | `SQLiteDbConnectionv2` (`IGameDbConnection`) | Required in Tiers 1–5 (via `FakeServerSystemLoadAndSaveGame`) | Interface implementation |
 | [FilterOrigin](../src/FilterOrigin.cs) | `IAssetOrigin` (vanilla `CustomModOrigins`) | Required in Tiers 1–3 (filters vanilla assets); pass-through in Tiers 4–5 (`DisallowByDefault = false`) | Interface decoration |
