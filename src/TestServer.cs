@@ -135,6 +135,56 @@ public class TestServer : IDisposable {
   }
 
   /// <summary>
+  /// Waits for Vintage Story's background <c>BuildServerAssetsPacket</c> task
+  /// (queued on <see cref="TyronThreadPool"/> during launch) to finish running.
+  /// </summary>
+  internal void WaitForServerAssetsPacket() {
+    // WaitOnBuildServerAssetsPacket() alone is not enough when
+    // isDedicatedServer is false: it returns as soon as
+    // serverAssetsPacket.packet is assigned, before
+    // BuildServerAssetsPacket finishes CreatePacketIdentification,
+    // DummyNetConnection.SendServerPacketDirectly, and Logger.VerboseDebug.
+    // Poll TyronThreadPool.Inst.RunningTasks until "serverassetspacket"
+    // finishes running.
+    Server.WaitOnBuildServerAssetsPacket();
+    Stopwatch packetWait = Stopwatch.StartNew();
+    while (packetWait.ElapsedMilliseconds < 5000 &&
+           TyronThreadPool.Inst.RunningTasks.Values.Contains(
+               "serverassetspacket")) {
+      Thread.Sleep(1);
+    }
+  }
+
+  /// <summary>
+  /// Waits for <c>BuildServerAssetsPacket</c> and returns the in-memory
+  /// <see cref="Packet_Server"/> wrapping <c>Packet_ServerAssets</c> for
+  /// <c>TestClient</c>'s assets-only startup.
+  /// </summary>
+  internal Packet_Server GetServerAssetsServerPacket() {
+    WaitForServerAssetsPacket();
+    return Server.GetServerAssetsServerPacket();
+  }
+
+  /// <summary>
+  /// Returns whether this server has both <c>ServerSystemSupplyChunks</c> and
+  /// <see cref="ServerSystemEntitySimulation"/>; used by <c>TestClient</c> to
+  /// choose connected loopback mode vs. assets-only mode.
+  /// </summary>
+  internal bool CanConnectPlayers() {
+    bool hasSupplyChunks = false;
+    bool hasEntitySim = false;
+    foreach (ServerSystem system in Server.Systems) {
+      if (system.GetType().FullName ==
+          "Vintagestory.Server.ServerSystemSupplyChunks") {
+        hasSupplyChunks = true;
+      } else if (system is ServerSystemEntitySimulation) {
+        hasEntitySim = true;
+      }
+    }
+    return hasSupplyChunks && hasEntitySim;
+  }
+
+  /// <summary>
   /// <para>Shuts down and disposes <see cref="Server"/>, mirroring
   /// <c>ServerProgram.Main</c>'s exit sequence (<c>ServerMain.Stop</c> followed
   /// by <c>ServerMain.Dispose</c>).</para>
@@ -162,20 +212,7 @@ public class TestServer : IDisposable {
       // the task finishes beforehand, but short-lived unit tests dispose
       // milliseconds after launch and reliably hit NullReferenceException when
       // the task logs.
-      //
-      // WaitOnBuildServerAssetsPacket() alone is not enough when
-      // isDedicatedServer is false: it returns as soon as
-      // serverAssetsPacket.packet is assigned, before
-      // BuildServerAssetsPacket finishes CreatePacketIdentification and
-      // Logger.VerboseDebug. Poll TyronThreadPool.Inst.RunningTasks until
-      // "serverassetspacket" finishes running.
-      Server.WaitOnBuildServerAssetsPacket();
-      Stopwatch packetWait = Stopwatch.StartNew();
-      while (packetWait.ElapsedMilliseconds < 5000 &&
-             TyronThreadPool.Inst.RunningTasks.Values.Contains(
-                 "serverassetspacket")) {
-        Thread.Sleep(1);
-      }
+      WaitForServerAssetsPacket();
 
       // Mirrors ServerMain.Stop() setting stopped/exitState before calling
       // Server.EnterRunPhase(EnumServerRunPhase.Shutdown) below. HardExit
@@ -290,6 +327,26 @@ public class TestServer : IDisposable {
   /// <returns>The connected playing <see cref="ServerPlayer"/>.</returns>
   public ServerPlayer ConnectPlayer(string name, string uid, Vec3d position,
                                     NetConnection connection) {
+    return ConnectPlayerInternal(name, uid, position, connection,
+                                 sendServerIdentification: false);
+  }
+
+  /// <summary>
+  /// Registers a player backed by <paramref name="connection"/> and sends
+  /// <c>Packet_ServerIdentification</c> and <c>Packet_ServerReady</c> so a
+  /// paired <c>TestClient</c> drives the real <c>RequestJoin</c> handshake.
+  /// </summary>
+  internal ServerPlayer ConnectClientPlayer(string name, string uid,
+                                            Vec3d position,
+                                            MockNetConnection connection) {
+    return ConnectPlayerInternal(name, uid, position, connection,
+                                 sendServerIdentification: true);
+  }
+
+  private ServerPlayer ConnectPlayerInternal(string name, string uid,
+                                             Vec3d position,
+                                             NetConnection connection,
+                                             bool sendServerIdentification) {
     ArgumentNullException.ThrowIfNull(position);
     ArgumentNullException.ThrowIfNull(connection);
 
@@ -332,13 +389,30 @@ public class TestServer : IDisposable {
     client.FallBackToTcp = true;
     client.IsNewClient = false;
     client.Ping.SetTimeoutThreshold(Server.Config.ClientConnectionTimeout);
+    if (sendServerIdentification && client.WorldData.Viewdistance < 64) {
+      // Ensure ServerSystemSendChunks sends chunks around the connected
+      // TestClient's spawn position.
+      client.WorldData.Viewdistance = 64;
+    }
     Server.Clients[client.Id] = client;
 
-    // Cannot call ClientPackets.RequestJoin(): it reads
-    // ClientSettings.Language, whose static constructor reads/writes
-    // clientsettings.json on disk, mutates RuntimeEnv.GUIScale, and
-    // dereferences ScreenManager.Platform.Logger (null in headless server
-    // tests) if loading fails.
+    if (sendServerIdentification) {
+      // Paired TestClient runs Vintage Story's real handshake: it receives
+      // ServerIdentification (loading client mods) and ServerReady, then sends
+      // Packet_Client.RequestJoin over MockNetClient so ServerMain's real
+      // HandleRequestJoin sends WorldMetaData, ServerAssets, and PlayerData
+      // only after client mods have registered their ClassRegistry mappings.
+      Server.SendServerIdentification(player);
+      Server.SendServerReady(player);
+      return player;
+    }
+
+    // Standalone ConnectPlayer (without a live TestClient) drives the join
+    // transitions directly so the player enters Playing without needing a
+    // client process. Cannot call ClientPackets.RequestJoin() here because it
+    // reads ClientSettings.Language, whose static constructor mutates
+    // RuntimeEnv.GUIScale and dereferences ScreenManager.Platform.Logger
+    // (null in headless server tests) if loading fails.
     Server.HandleRequestJoin(
         new Packet_Client {
           Id = Packet_ClientIdEnum.RequestJoin,

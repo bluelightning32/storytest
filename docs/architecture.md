@@ -89,7 +89,7 @@ At `Initialization`, the fake's callback substitutes required fakes, filters `Se
 
 Every fake in StoryTest keeps as much real Vintage Story code running as possible and overrides only the specific methods or hooks that fail in unit tests. StoryTest never uses Harmony patching; instead, because Vintage Story's types vary in visibility and wiring, five substitution patterns cover all fakes:
 
-- **Direct subclassing**: When a target class (`ServerSystemHeartbeat`, `ServerSystemLoadConfig`, `ServerSystemModHandler`, `NetConnection`, `NetServer`, `UNetServer`) is `public`, the fake inherits from it and overrides only the incompatible hooks. Unaffected lifecycle methods stay inherited.
+- **Direct subclassing**: When a target class (such as `ServerSystemHeartbeat`, `NetConnection`, or `NetClient`) is `public`, the fake inherits from it and overrides only the incompatible hooks. Unaffected lifecycle methods stay inherited.
 - **Delegation wrapping**: Vintage Story's base class `ServerSystem` is `public`, but concrete core systems such as `ServerSystemLoadAndSaveGame` are `internal` in `VintagestoryLib`, so StoryTest cannot inherit from them directly. Instead, [ForwardServerSystem](../src/ForwardServerSystem.cs) inherits from the `public` base class `ServerSystem`, holds the real `internal` instance in a field, and forwards every virtual lifecycle and tick method to it. A fake (such as `FakeServerSystemLoadAndSaveGame`) then subclasses `ForwardServerSystem` and overrides only the incompatible hooks. When needed, it calls private helpers on the wrapped instance via reflection and rewires engine references (such as the chunk thread's system list) to itself.
 - **Interface implementation**: When Vintage Story already abstracts a dependency behind an interface (`IGameDbConnection`), StoryTest implements that interface in memory. It then assigns the implementation to the existing field without modifying calling code.
 - **Interface decoration**: When Vintage Story holds a list of interface instances (such as `IAssetOrigin` in `CustomModOrigins`), StoryTest wraps each instance in a decorator (`FilterOrigin`). The decorator intercepts calls and delegates allowed work to the wrapped origin.
@@ -115,6 +115,8 @@ Each fake class documents its full specification in XML doc comments so details 
 | [MockNetConnection](../src/MockNetConnection.cs) | `TcpNetConnection` / `DummyNetConnection` | Optional in Tiers 2–5 (default loopback connection for `ConnectPlayer`; dispatches non-ping packets to `PacketReceived` and ping packets to `PingPacketReceived`, which defaults to auto-reply and can be set to `null`) | Direct subclassing |
 | [MockNetServer](../src/MockNetServer.cs) | `TcpNetServer` / `DummyTcpNetServer` | Optional in Tiers 2–5 (installed on `MainSockets[0]` to receive `MockNetConnection.SendToServer` packets) | Direct subclassing |
 | [NoopUdpNetServer](../src/NoopUdpNetServer.cs) | `UdpNetServer` / `DummyUdpNetServer` | Optional in Tiers 2–5 (installed on `UdpSockets[0..1]` so `ServerUdpNetwork.OnPlayerDisconnect` succeeds without real UDP sockets) | Direct subclassing |
+| [MockNetClient](../src/MockNetClient.cs) | `TcpNetClient` / `DummyTcpNetClient` | Internal client loopback transport (pairs with `MockNetConnection`) | Direct subclassing |
+| [NoopUdpNetClient](../src/NoopUdpNetClient.cs) | `UdpNetClient` (`UNetClient`) | Stubs client User Datagram Protocol (UDP) sockets | Direct subclassing |
 
 ---
 

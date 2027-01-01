@@ -42,6 +42,13 @@ public class MockNetConnection : NetConnection {
   public event Action<Packet_Server> PacketReceived;
 
   /// <summary>
+  /// Raised synchronously with the decompressed outgoing server packet payload
+  /// so an attached <see cref="MockNetClient"/> can forward raw frames to a
+  /// headless <c>TestClient</c> without double deserializing.
+  /// </summary>
+  internal Action<byte[]> RawPacketReceived;
+
+  /// <summary>
   /// Invoked synchronously whenever the server sends
   /// <c>Packet_ServerIdEnum.Ping</c> to this connection. Defaults to replying
   /// with <c>ClientPackets.PingReply()</c> via <see cref="SendToServer"/> so
@@ -89,13 +96,16 @@ public class MockNetConnection : NetConnection {
   /// <param name="packet">The client packet to send.</param>
   public void SendToServer(Packet_Client packet) {
     ArgumentNullException.ThrowIfNull(packet);
+    SendRawToServer(Packet_ClientSerializer.SerializeToBytes(packet));
+  }
+
+  internal void SendRawToServer(byte[] data) {
     if (_server == null || client == null) {
       throw new InvalidOperationException(
           "MockNetConnection is not attached to a connected player. Pass it " +
           "to TestServer.ConnectPlayer before calling SendToServer.");
     }
 
-    byte[] data = Packet_ClientSerializer.SerializeToBytes(packet);
     _server.Enqueue(new NetIncomingMessage {
       Type = NetworkMessageType.Data, SenderConnection = this, message = data,
       messageLength = data.Length, originalMessageLength = data.Length
@@ -106,11 +116,17 @@ public class MockNetConnection : NetConnection {
 
   public override EnumSendResult Send(byte[] data, bool compressed = false) {
     if (data == null || data.Length == 0 ||
-        (PacketReceived == null && PingPacketReceived == null)) {
+        (RawPacketReceived == null && PacketReceived == null &&
+         PingPacketReceived == null)) {
       return EnumSendResult.Ok;
     }
 
     byte[] payload = compressed ? Compression.Decompress(data) : data;
+    RawPacketReceived?.Invoke(payload);
+    if (PacketReceived == null && PingPacketReceived == null) {
+      return EnumSendResult.Ok;
+    }
+
     Packet_Server packet = new();
     Packet_ServerSerializer.DeserializeBuffer(payload, payload.Length, packet);
     if (packet.Id == Packet_ServerIdEnum.Ping) {

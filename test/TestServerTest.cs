@@ -3,9 +3,11 @@ using System.Diagnostics;
 using Delightful.StoryTest.Extensions;
 
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
 using Vintagestory.Client;
+using Vintagestory.Common;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest.Test;
@@ -395,5 +397,96 @@ public class TestServerTest {
 
     Assert.ThrowsExactly<ArgumentException>(
         () => server.FillBlocks(region, "game:does-not-exist"));
+  }
+
+  [TestMethod]
+  public void ClientLoopbackTransportDeliversHandshakeAndRoutesClientPackets() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    using TestServer server = new(options);
+
+    Assert.IsTrue(server.CanConnectPlayers());
+
+    Packet_Server ident =
+        server.Server.CreatePacketIdentification(controlServerPrivilege: false);
+    Assert.AreEqual(Packet_ServerIdEnum.ServerIdentification, ident.Id);
+    Assert.IsNotNull(ident.Identification);
+
+    Packet_Server worldMeta = server.Server.WorldMetaDataPacket();
+    Assert.AreEqual(Packet_ServerIdEnum.WorldMetaData, worldMeta.Id);
+    Assert.IsNotNull(worldMeta.WorldMetaData);
+
+    Packet_Server assets = server.GetServerAssetsServerPacket();
+    Assert.AreEqual(Packet_ServerIdEnum.ServerAssets, assets.Id);
+    Assert.IsNotNull(assets.Assets);
+
+    MockNetConnection connection = new();
+    MockNetClient netClient = new(connection);
+    try {
+      ServerPlayer player = server.ConnectClientPlayer(
+          "loopback", "uid-loopback", new Vec3d(4.5, 2.0, 4.5), connection);
+
+      bool receivedIdent = false;
+      bool receivedReady = false;
+      while (netClient.ReadMessage() is NetIncomingMessage msg) {
+        Packet_Server packet = new();
+        Packet_ServerSerializer.DeserializeBuffer(msg.message,
+                                                  msg.messageLength, packet);
+        if (packet.Id == Packet_ServerIdEnum.ServerIdentification) {
+          receivedIdent = true;
+        } else if (packet.Id == Packet_ServerIdEnum.ServerReady) {
+          receivedReady = true;
+        }
+      }
+      Assert.IsTrue(receivedIdent,
+                    "Expected ServerIdentification via MockNetClient.");
+      Assert.IsTrue(receivedReady, "Expected ServerReady via MockNetClient.");
+
+      byte[] joinBytes =
+          Packet_ClientSerializer.SerializeToBytes(new Packet_Client {
+            Id = Packet_ClientIdEnum.RequestJoin,
+            RequestJoin =
+                new Packet_ClientRequestJoin { Language = Lang.CurrentLocale }
+          });
+      netClient.Send(joinBytes);
+
+      bool receivedWorldMeta = false;
+      bool receivedAssets = false;
+      Stopwatch sw = Stopwatch.StartNew();
+      while ((!receivedWorldMeta || !receivedAssets) &&
+             sw.ElapsedMilliseconds < 5000) {
+        server.StepTicks(1, 50);
+        bool drainedAny = false;
+        while (netClient.ReadMessage() is NetIncomingMessage msg) {
+          drainedAny = true;
+          Packet_Server packet = new();
+          Packet_ServerSerializer.DeserializeBuffer(msg.message,
+                                                    msg.messageLength, packet);
+          if (packet.Id == Packet_ServerIdEnum.WorldMetaData) {
+            receivedWorldMeta = true;
+          } else if (packet.Id == Packet_ServerIdEnum.ServerAssets) {
+            receivedAssets = true;
+          }
+        }
+        if (!drainedAny && (!receivedWorldMeta || !receivedAssets)) {
+          Thread.Sleep(1);
+        }
+      }
+      Assert.IsTrue(receivedWorldMeta, "Expected WorldMetaData after join.");
+      Assert.IsTrue(receivedAssets, "Expected ServerAssets after join.");
+
+      NoopUdpNetClient udp = new();
+      udp.Connect("127.0.0.1", 0);
+      udp.Send(new Packet_UdpPacket());
+      udp.EnqueuePacket(new Packet_UdpPacket());
+      Assert.IsNull(udp.ReadMessage());
+
+      server.DisconnectPlayer(player);
+    } finally {
+      netClient.Dispose();
+    }
+    Assert.IsEmpty(server.Logger.Errors,
+                   "Unexpected server errors:\n" +
+                       server.Logger.FormatCapturedLogs());
   }
 }

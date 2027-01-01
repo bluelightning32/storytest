@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 
@@ -79,6 +80,58 @@ public static class ServerMainExtensions {
     }
 
     /// <summary>
+    /// Reads the in-memory <see cref="Packet_Server"/> wrapping
+    /// <see cref="Packet_ServerAssets"/> built by
+    /// <c>ServerMain.BuildServerAssetsPacket</c>. Call
+    /// <see cref="WaitOnBuildServerAssetsPacket"/> first.
+    /// </summary>
+    internal Packet_Server GetServerAssetsServerPacket() {
+      // ServerMain.serverAssetsPacket is private BoxedPacket_ServerAssets
+      // holding an internal Packet_Server packet field.
+      object holder =
+          typeof(ServerMain)
+              .GetField("serverAssetsPacket",
+                        BindingFlags.Instance | BindingFlags.NonPublic)
+              ?.GetValue(server);
+      object packet = holder?.GetType()
+                          .GetField("packet", BindingFlags.Instance |
+                                                  BindingFlags.NonPublic)
+                          ?.GetValue(holder);
+      if (packet is Packet_Server serverPacket) {
+        return serverPacket;
+      }
+      throw new InvalidOperationException(
+          "ServerMain.serverAssetsPacket.packet was not populated after " +
+          "WaitOnBuildServerAssetsPacket().");
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's private
+    /// <c>ServerMain.CreatePacketIdentification</c> helper to build a
+    /// <c>Packet_ServerIdentification</c> (packet id 1) in memory.
+    /// </summary>
+    internal Packet_Server CreatePacketIdentification(
+        bool controlServerPrivilege) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("CreatePacketIdentification",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      return (Packet_Server)methodInfo.Invoke(server, [controlServerPrivilege]);
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's internal <c>ServerMain.WorldMetaDataPacket</c>
+    /// helper to build a <c>Packet_WorldMetaData</c> (packet id 21) in memory.
+    /// </summary>
+    internal Packet_Server WorldMetaDataPacket() {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("WorldMetaDataPacket",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      return (Packet_Server)methodInfo.Invoke(server, []);
+    }
+
+    /// <summary>
     /// Transitions <see cref="ServerMain"/> to <paramref name="runPhase"/>,
     /// invoking the matching lifecycle hook on every active
     /// <see cref="ServerSystem"/>.
@@ -90,6 +143,31 @@ public static class ServerMainExtensions {
               .GetMethod("EnterRunPhase",
                          BindingFlags.Instance | BindingFlags.NonPublic);
       methodInfo.Invoke(server, [runPhase]);
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's private
+    /// <c>ServerMain.SendServerIdentification</c> helper to send
+    /// <c>Packet_ServerIdentification</c> (packet id 1) to a connecting client.
+    /// </summary>
+    internal void SendServerIdentification(ServerPlayer player) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("SendServerIdentification",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [player]);
+    }
+
+    /// <summary>
+    /// Invokes Vintage Story's private <c>ServerMain.SendServerReady</c> helper
+    /// to send <c>Packet_ServerReady</c> (packet id 73) to a connecting client.
+    /// </summary>
+    internal void SendServerReady(ServerPlayer player) {
+      MethodInfo methodInfo =
+          typeof(ServerMain)
+              .GetMethod("SendServerReady",
+                         BindingFlags.Instance | BindingFlags.NonPublic);
+      methodInfo.Invoke(server, [player]);
     }
 
     /// <summary>
