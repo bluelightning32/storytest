@@ -158,6 +158,15 @@ internal static class AddVintageStoryPath {
         LoadZstdNative(vsDir);
         return;
       }
+      if (assembly.GetName().Name ==
+          "OpenTK.Windowing.GraphicsLibraryFramework") {
+        // GLFWNative installs its own DllImportResolver in its static
+        // constructor. Pre-load Vintage Story's bundled GLFW library so it
+        // resolves to the game's GLFW 3.4 build (with Platform.Null support)
+        // without colliding with GLFWNative's resolver.
+        PreloadBundledGlfw(vsDir);
+        return;
+      }
       AssemblyDependencyResolver resolver = new(found);
       try {
         NativeLibrary.SetDllImportResolver(assembly, (libraryName, _, _) => {
@@ -166,6 +175,17 @@ internal static class AddVintageStoryPath {
           if (foundUnmanaged != null) {
             return NativeLibrary.Load(foundUnmanaged);
           }
+          // Vintage Story's bundled cairo-sharp assembly imports the
+          // Windows-style library name "libcairo-2", and the game does not
+          // bundle native Cairo on Linux or macOS. When
+          // AssemblyDependencyResolver does not find it in $(VINTAGE_STORY),
+          // map it to the system-installed libcairo.so.2 / libcairo.2.dylib
+          // SONAME and load it via the OS default library search path.
+          string alias = GetNativeLibraryAlias(libraryName);
+          if (alias != null && NativeLibrary.TryLoad(alias, assembly, null,
+                                                     out IntPtr aliasHandle)) {
+            return aliasHandle;
+          }
           return IntPtr.Zero;
         });
       } catch (InvalidOperationException) {
@@ -173,6 +193,37 @@ internal static class AddVintageStoryPath {
         // There is no cleaner way to check if a resolver is already set
         // beforehand.
       }
+    }
+  }
+
+  private static string GetNativeLibraryAlias(string libraryName) {
+    if (libraryName is not("libcairo-2" or "libcairo-2.dll")) {
+      return null;
+    }
+    if (OperatingSystem.IsLinux()) {
+      return "libcairo.so.2";
+    }
+    if (OperatingSystem.IsMacOS()) {
+      return "libcairo.2.dylib";
+    }
+    return null;
+  }
+
+  private static void PreloadBundledGlfw(string vsDir) {
+    string fileName = OperatingSystem.IsWindows() ? "glfw3.dll"
+                      : OperatingSystem.IsMacOS() ? "libglfw.3.dylib"
+                                                  : "libglfw.so.3";
+    string path = Path.Combine(vsDir, "Lib", fileName);
+    if (File.Exists(path)) {
+      // Loading the full path inside $(VINTAGE_STORY)/Lib/ and leaving it
+      // resident (never calling NativeLibrary.Free) means that when
+      // GLFWNative's own DllImportResolver later requests GLFW by bare filename
+      // ("glfw3.dll", "libglfw.so.3", or "libglfw.3.dylib"), the OS dynamic
+      // loader (LoadLibrary on Windows, or dlopen matching libglfw.so.3's
+      // DT_SONAME on Linux) returns this already-loaded bundled module instead
+      // of searching system paths (which may fail or pick an older system GLFW
+      // without Platform.Null support).
+      _ = NativeLibrary.TryLoad(path, out _);
     }
   }
 
