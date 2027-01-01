@@ -4,6 +4,11 @@
 
     <IsPackable>false</IsPackable>
     <RootNamespace>Delightful.StoryTest</RootNamespace>
+    <!-- Required for HeadlessGlContext and NativeWindowExtensions to pass
+         OpenTK's native GLFW Window* handle directly when creating a hidden
+         OpenGL window without a physical monitor (avoiding NativeWindow..ctor's
+         null-monitor crash). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Use symlinks if possible to reduce disk usage. -->
     <CreateSymbolicLinksForCopyLocalIfPossible>true</CreateSymbolicLinksForCopyLocalIfPossible>
@@ -33,6 +38,24 @@
     </Reference>
     <Reference Include="VSEssentials">
       <HintPath>$(VINTAGE_STORY)/Mods/VSEssentials.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Core">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Graphics">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Graphics.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Mathematics">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Mathematics.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Windowing.Common">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Windowing.Common.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Windowing.Desktop">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Windowing.Desktop.dll</HintPath>
+    </Reference>
+    <Reference Include="OpenTK.Windowing.GraphicsLibraryFramework">
+      <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Windowing.GraphicsLibraryFramework.dll</HintPath>
     </Reference>
   </ItemGroup>
 </Project>
