@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 
 using Delightful.StoryTest.Extensions;
@@ -12,10 +13,12 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using Vintagestory.API.Util;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.Common;
 using Vintagestory.GameContent;
+using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
 
@@ -66,12 +69,21 @@ public class TestClient : IDisposable {
   private ClientPlatformWindows _realPlatform;
   private FakeClientPlatform _platform;
   private FakeClientSystemModHandler _modHandler;
+  private SystemMouseInWorldInteractions _mouseInWorld;
+  private Action<GuiDialog> _onDialogOpenedHandler;
+  private Action<GuiDialog> _onDialogClosedHandler;
   private bool _disposed;
 
   public ClientMain Client { get; private set; }
   public ICoreClientAPI Api => Client.api;
   public IClientWorldAccessor World => Client;
   public ClientOptions Options { get; }
+
+  /// <summary>
+  /// Gets the connected <see cref="Vintagestory.Server.ServerPlayer"/> when
+  /// running in loopback mode, or <c>null</c> in assets-only mode.
+  /// </summary>
+  public ServerPlayer ServerPlayer { get; private set; }
 
   public ClientSystem[] Systems {
     get => Client.clientSystems;
@@ -85,6 +97,16 @@ public class TestClient : IDisposable {
   /// logger).
   /// </summary>
   public TestLogger Logger => Options.Logger as TestLogger;
+
+  /// <summary>
+  /// Raised whenever a <see cref="GuiDialog"/> opens on this client.
+  /// </summary>
+  public event Action<GuiDialog> DialogOpened;
+
+  /// <summary>
+  /// Raised whenever a <see cref="GuiDialog"/> closes on this client.
+  /// </summary>
+  public event Action<GuiDialog> DialogClosed;
 
   /// <summary>
   /// Boots a headless <see cref="ClientMain"/> paired with
@@ -106,6 +128,14 @@ public class TestClient : IDisposable {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
         Options.MaxTextureAtlasSize);
 
+    bool connectPlayer = Options.ConnectPlayer ?? server.CanConnectPlayers();
+    if (connectPlayer && !server.CanConnectPlayers()) {
+      throw new InvalidOperationException(
+          "Cannot connect a player when ClientOptions.ConnectPlayer is true " +
+          "against a server without ServerSystemSupplyChunks and " +
+          "ServerSystemEntitySimulation (such as ServerOptions.AssetsOnly()).");
+    }
+
     if (Interlocked.CompareExchange(ref s_activeClient, this, null) != null) {
       throw new InvalidOperationException(
           "Only one TestClient instance may be active at a time in the same " +
@@ -119,8 +149,13 @@ public class TestClient : IDisposable {
     try {
       ScreenManager screenManager = SimulateClientProgramStart();
       SimulateScreenManagerStartGame(screenManager);
-      ConfigureHeadlessClientMain(server.Options, vsPath);
-      LoadAssetsOnlyFromServer();
+      MockNetConnection connection = new();
+      ConfigureHeadlessClientMain(server.Options, vsPath, connection);
+      if (connectPlayer) {
+        SimulateGuiScreenConnectingToServer(connection);
+      } else {
+        LoadAssetsOnlyFromServer();
+      }
     } catch {
       Dispose();
       throw;
@@ -225,16 +260,26 @@ public class TestClient : IDisposable {
     _platform.LoadAssets();
   }
 
-  // Simulates ScreenManager.DoGameInitStage2(): compiles GLSL shaders and
-  // registers default hotkeys without loading desktop cursors, playing
-  // IntroMusic, querying ModDB for blocked mods, or validating a cached
-  // session key.
-  private static void SimulateScreenManagerDoGameInitStage2() {
+  // Simulates ScreenManager.DoGameInitStage2(): compiles GLSL shaders,
+  // registers default hotkeys, and simulates offline login without loading
+  // desktop cursors, playing IntroMusic, querying ModDB for blocked mods, or
+  // validating a cached session key.
+  private void SimulateScreenManagerDoGameInitStage2() {
     if (!ShaderRegistry.ReloadShaders()) {
       throw new InvalidOperationException(
           "Failed to compile Vintage Story shader programs.");
     }
     ScreenManager.hotkeyManager.RegisterDefaultHotKeys();
+    SimulateSessionManagerDoLogin();
+  }
+
+  // Simulates SessionManager.DoLogin() populating ClientSettings.PlayerUID and
+  // ClientSettings.PlayerName without contacting Vintage Story's auth server.
+  // GeneralPacketHandler matches PlayerUID to identify this client's local
+  // player during join.
+  private void SimulateSessionManagerDoLogin() {
+    ClientSettings.PlayerUID = Options.PlayerUid;
+    ClientSettings.PlayerName = Options.PlayerName;
   }
 
   // Simulates ScreenManager.StartGame(): constructs GuiScreenRunningGame
@@ -269,10 +314,12 @@ public class TestClient : IDisposable {
   // deterministic clock and RNG, stubs out GeneralPacketHandler's ping handler,
   // substitutes FakeClientSystemModHandler via MaybeReplaceClientSystem,
   // filters Client.clientSystems via ClientOptions.AllowSystems / DenySystems
-  // (mirroring TestServer.OnBeginInitialization), and unregisters/disposes
-  // excluded systems' tick listeners and renderers.
+  // (mirroring TestServer.OnBeginInitialization), unregisters/disposes excluded
+  // systems' tick listeners and renderers, installs headless startup handlers,
+  // and wires StoryTest's dialog events.
   private void ConfigureHeadlessClientMain(ServerOptions serverOptions,
-                                           string vsPath) {
+                                           string vsPath,
+                                           MockNetConnection connection) {
     // Stop and join all 8 background ClientThread OS threads spawned inline by
     // ClientMain.Start() (all 8 are idle no-ops before connect/world load;
     // TcpNetClient.ReadMessage() returns null while unconnected).
@@ -294,7 +341,7 @@ public class TestClient : IDisposable {
     // state reach the server instead of NoopUdpNetClient.
     Client.MainNetClient?.Dispose();
     Client.UdpNetClient?.Dispose();
-    Client.MainNetClient = new MockNetClient(new MockNetConnection());
+    Client.MainNetClient = new MockNetClient(connection);
     Client.UdpNetClient = new NoopUdpNetClient();
     Client.FallBackToTcp = true;
 
@@ -325,6 +372,8 @@ public class TestClient : IDisposable {
           // tick listeners (TyronThreadPool scanReverbnessOffthread) and
           // Before audio-listener renderer below.
           excludedTargets.Add(system);
+        } else if (system is SystemMouseInWorldInteractions mouseInWorld) {
+          _mouseInWorld = mouseInWorld;
         }
       } else {
         excludedTargets.Add(system);
@@ -356,6 +405,13 @@ public class TestClient : IDisposable {
       stageRenderers.RemoveAll(
           rh => IsExcludedRenderer(rh.Renderer, excludedTargets, excludeOit));
     }
+
+    InstallHeadlessStartupHandlers();
+
+    _onDialogOpenedHandler = dialog => DialogOpened?.Invoke(dialog);
+    _onDialogClosedHandler = dialog => DialogClosed?.Invoke(dialog);
+    Client.eventManager.OnDialogOpened.Add(_onDialogOpenedHandler);
+    Client.eventManager.OnDialogClosed.Add(_onDialogClosedHandler);
   }
 
   private void MaybeReplaceClientSystem(ServerOptions serverOptions,
@@ -416,44 +472,334 @@ public class TestClient : IDisposable {
     // block/item meshes.
     Client.PacketHandlers[Packet_ServerIdEnum.ServerAssets](
         _server.GetServerAssetsServerPacket());
-    WaitForRealAssetLoading();
+    WaitForRealAssetLoading(waitForSpawn: false);
     Client.InWorldStopwatch.Stop();
   }
 
-  // Pumps ClientMain.ExecuteMainThreadTasks (matching
-  // GuiScreenConnectingToServer.RenderToDefaultFramebuffer) until Vintage
-  // Story's real ClientSystemStartup.HandleServerAssets_Initial() pipeline has
-  // finished all three texture atlases and block/item tessellation.
-  private void WaitForRealAssetLoading() {
-    bool loaded = RunMainTasksUntil(
-        60000, () => Client.BlocksReceivedAndLoaded &&
-                     Client.BlockAtlasManager.UnknownTexturePos != null &&
-                     Client.ItemAtlasManager.UnknownTexturePos != null &&
-                     Client.EntityAtlasManager.UnknownTexturePos != null &&
-                     Client.TesselatorManager.itemModelRefsInventory != null &&
-                     Client.GameLaunchTasks.Count == 0 &&
-                     !HasActiveClientStartupPoolTasks());
-    if (loaded) {
-      // HandleServerAssets_Initial() spawns three dedicated atlas-collection
-      // threads, and StartSlowLoadingMusicAndSounds() starts
-      // SystemMusicEngine's background threads (which exit immediately on the
-      // cancelled MusicEngineCts when SystemMusicEngine is excluded). Join
-      // them so no startup OS thread is still unwinding when the constructor
-      // returns.
-      Client.CsStartup.JoinCollectionThreads();
-      Client.MusicEngine?.JoinThreads();
-      return;
+  // Simulates GuiScreenConnectingToServer (connectToGameServer() and its
+  // RenderToDefaultFramebuffer() handshake loop): connects this client to
+  // TestServer over the in-memory MockNetConnection instead of calling
+  // ClientMain.Connect() over OS sockets, optionally marks character creation
+  // complete, and pumps ticks until assets decode, the player spawns, and
+  // initial chunks arrive.
+  private void
+  SimulateGuiScreenConnectingToServer(MockNetConnection connection) {
+    if (Options.SkipCharacterCreation) {
+      // Set the "createCharacter" moddata flag checked by
+      // CharacterSystem.OnPlayerNowPlaying before joining so it sends
+      // DidSelect = true instead of opening GuiDialogCreateCharacter and
+      // pausing the game.
+      ServerPlayer existingOrNew =
+          _server.GetOrAddPlayer(Options.PlayerName, Options.PlayerUid);
+      if (existingOrNew.GetModdata("createCharacter") == null) {
+        existingOrNew.SetModdata("createCharacter",
+                                 SerializerUtil.Serialize(true));
+      }
+    }
+    ServerPlayer =
+        _server.ConnectClientPlayer(Options.PlayerName, Options.PlayerUid,
+                                    Options.SpawnPosition, connection);
+    CompleteHandshake();
+  }
+
+  // Wraps three ClientSystemStartup packet handlers while leaving
+  // HandleServerIdent, HandleLevelInitialize, HandleLevelDataChunk, and
+  // HandleWorldMetaData completely unmodified:
+  // 1. ServerAssets: defers item and block atlas threads so
+  //    WaitForRealAssetLoading() can run Entity + colormaps -> Item -> Block
+  //    sequentially, avoiding Vintage Story's unlocked
+  //    BlockAtlasManager.textureNamesDict and GameLaunchTasks startup races.
+  // 2. ServerReady: runs SimulateHandleServerReady() so CatalogSounds receives
+  //    null instead of StartSlowLoadingSoundsWhenReady (preventing background
+  //    .ogg decoding).
+  // 3. LevelFinalize: stops InWorldStopwatch immediately so StepTicks advances
+  //    InWorldEllapsedMs deterministically without wall-clock drift.
+  private void InstallHeadlessStartupHandlers() {
+    // Pre-size GameLaunchTasks so Queue<ClientTask> never resizes its backing
+    // array during startup.
+    Client.GameLaunchTasks.EnsureCapacity(64);
+
+    ServerPacketHandler<Packet_Server> realServerAssetsHandler =
+        Client.PacketHandlers[Packet_ServerIdEnum.ServerAssets];
+    ServerPacketHandler<Packet_Server> realLevelFinalizeHandler =
+        Client.PacketHandlers[Packet_ServerIdEnum.LevelFinalize];
+
+    Client.PacketHandlers[Packet_ServerIdEnum.ServerAssets] = packet => {
+      Client.CsStartup.DeferItemAndBlockAtlasLoading();
+      realServerAssetsHandler?.Invoke(packet);
+    };
+    Client.PacketHandlers[Packet_ServerIdEnum.ServerReady] =
+        _ => SimulateHandleServerReady();
+    Client.PacketHandlers[Packet_ServerIdEnum.LevelFinalize] = packet => {
+      realLevelFinalizeHandler?.Invoke(packet);
+      Client.InWorldStopwatch.Stop();
+    };
+  }
+
+  // Simulates ClientSystemStartup.HandleServerReady() without starting slow
+  // async .ogg decoding. Passing null to CatalogSounds keeps
+  // loadSoundsSlowPrerequisites at 0 so StartSlowLoadingMusicAndSounds()'s
+  // increment only reaches 1 (never 2) and ScreenManager.LoadSoundsSlow_Async
+  // never runs.
+  private void SimulateHandleServerReady() {
+    _modHandler?.RunModPhase(ModRunPhase.Normal);
+    ScreenManager.CatalogSounds(null);
+    Client.SendRequestJoin();
+  }
+
+  private void CompleteHandshake() {
+    // Phase 1: Deliver ServerIdentification (loading client mods and
+    // ClassRegistry mappings) and ServerReady (which sends RequestJoin).
+    _glContext.MakeCurrent();
+    Client.networkProc.OnSeperateThreadGameTick(0.05f);
+    Client.ExecuteMainThreadTasks(0.05f);
+    // Pump the server until its clientPacketsParser thread parses RequestJoin
+    // and HandleRequestJoin delivers LevelInitialize, LevelDataChunk(100%),
+    // WorldMetaData, ServerAssets, and PlayerData.
+    Stopwatch joinWait = Stopwatch.StartNew();
+    while (!Client.AssetsReceived && joinWait.ElapsedMilliseconds < 5000) {
+      _server.StepTicks(1, 50);
+      Client.networkProc.OnSeperateThreadGameTick(0.05f);
+      if (Client.GameLaunchTasks.Count > 0) {
+        Client.ExecuteMainThreadTasks(0.05f);
+      } else {
+        Thread.Sleep(1);
+      }
     }
 
+    // Phase 2: Drive real ClientSystemStartup.HandleServerAssets_Initial() and
+    // wait for all three texture atlases, tessellation, and player spawn.
+    WaitForRealAssetLoading(waitForSpawn: true);
+
+    // Send ClientPlaying (29) after GeneralPacketHandler's native
+    // ClientLoaded (26) packet so the server transitions this client to
+    // EnumClientState.Playing even when CharacterSystem hooks IsPlayerReady.
+    Client.api.Network.SendPlayerNowReady();
+    // Pump both directions so the server processes ClientLoaded/ClientPlaying
+    // and streams initial chunks (including block entities).
+    SyncWithServer(3, 50);
+    // Advance InWorldStopwatch past SystemMouseInWorldInteractions' 250 ms
+    // BuildRepeatDelay so the first simulated click runs immediately.
+    Client.InWorldStopwatch.AdvanceMilliseconds(300);
+  }
+
+  // Pumps ClientMain.ExecuteMainThreadTasks (matching
+  // GuiScreenConnectingToServer.RenderToDefaultFramebuffer) and drives Vintage
+  // Story's real ClientSystemStartup.HandleServerAssets_Initial() atlas
+  // pipelines sequentially:
+  //   Entity + colormaps -> Item collection -> Block collection ->
+  //   Item finalization + BeginItemTesselation ->
+  //   Block finalization + Step9 -> tessellation, finalization, and spawn.
+  //
+  // Deferring item and block collection threads eliminates three pre-existing
+  // concurrency races in Vintage Story:
+  // 1. BlockAtlasManager.CollectTextures() and ClientWorldMap.LoadColorMaps()
+  //    mutating unlocked textureNamesDict concurrently (which throws
+  //    IndexOutOfRangeException in PopulateTextureAtlassesFromTextures() and
+  //    then crashes with NullReferenceException when XPlatInterface is null).
+  // 2. Multiple startup threads mutating unlocked ClientMain.GameLaunchTasks
+  //    concurrently with ExecuteMainThreadTasks().
+  // 3. OnAllAssetsLoadedAndClientJoined() calling
+  //    AssetManager.UnloadAssets(AssetCategory.textures) while entity or item
+  //    atlas threads are still reading textures.
+  //
+  // ClientSystemStartup.FinaliseTextureAtlas() runs in three stages:
+  // - Stage A (main thread): uploads packed atlas bitmaps to OpenGL textures.
+  // - Stage B (GameLaunchTasks when !OffThreadMipMapCreation, else
+  //   TyronThreadPool): generates OpenGL mipmaps for the uploaded textures.
+  // - Stage C (TyronThreadPool): computes TextureAtlasPosition UVs,
+  //   UnknownTexturePos, and average/random colors, disposes CPU pixel buffers,
+  //   and invokes onCompleted (null for entity, BeginItemTesselation for item,
+  //   HandleServerAssets_Step9 for block).
+  //
+  // Shared mutable state that constrains parallelism across phases:
+  // - Client.GameLaunchTasks: unlocked Queue<ClientTask> mutated by all three
+  //   collection threads, Stage C's BeginItemTesselation/Step9 callbacks,
+  //   TesselateBlocksForInventory_ASync, and the main thread.
+  // - Client.BlockAtlasManager.textureNamesDict: unlocked OrderedDictionary
+  //   written by LoadColorMaps and collectionThreadBlockAtlas.
+  // - Client.TesselatorManager.{activeThreads, itemshapes, itemloadingdone}:
+  //   LoadEntityShapesAsync and LoadBlockShapes share activeThreads;
+  //   LoadBlockShapes reads itemshapes after itemloadingdone is set by item
+  //   collection, then sets DoneBlockAndItemShapeLoading for
+  //   BeginItemTesselation.
+  // - AssetManager IAsset.Data (AssetCategory.textures): nulled by Phase 6's
+  //   OnAllAssetsLoadedAndClientJoined() while atlas threads read textures.
+  private void WaitForRealAssetLoading(bool waitForSpawn) {
+    _glContext.MakeCurrent();
+    Stopwatch deadline = Stopwatch.StartNew();
+
+    // Phase 0: Ensure HandleServerAssets_Initial() has run (assets-only mode
+    // enqueues it on GameLaunchTasks; connected mode ran it in Phase 1 of
+    // CompleteHandshake).
+    // Shared state: Client.AssetsReceived, Client.GameLaunchTasks.
+    while (!Client.AssetsReceived) {
+      ThrowIfAssetLoadingFailedOrTimedOut(deadline, waitForSpawn);
+      Client.ExecuteMainThreadTasks(0f);
+      if (!Client.AssetsReceived) {
+        Thread.Sleep(1);
+      }
+    }
+
+    // Phase 1: Wait for HandleServerAssets_Step1, entity-atlas collection, and
+    // LoadColorMaps to finish, then finalize the entity atlas completely before
+    // starting item or block atlas collection.
+    // Shared state:
+    // - HandleServerAssets_Step1 writes Client.Blocks, Client.Items,
+    //   Client.EntityTypes, and {item,block}ShapesPrerequisites.
+    // - collectionThreadEntityAtlas writes EntityAtlasManager,
+    //   TesselatorManager.activeThreads (via LoadEntityShapesAsync), and
+    //   Client.GameLaunchTasks (enqueuing FinaliseTextureAtlas("entity")).
+    // - LoadColorMaps writes BlockAtlasManager.textureNamesDict and
+    //   Client.DoneColorMaps (does not touch GameLaunchTasks,
+    //   ItemAtlasManager, or TesselatorManager).
+    // - Stage C (entity) writes only EntityAtlasManager (onCompleted is null).
+    //   Wait: Stage B_entity may enqueue onto GameLaunchTasks when
+    //   !OffThreadMipMapCreation, so it is drained here before Phase 2.
+    //   (Overlapping LoadColorMaps/Stage C_entity with Phase 2 is the only
+    //   remaining safe cross-phase parallelism; kept sequential for simplicity
+    //   since total serialization overhead is ~36 ms/boot.)
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.Blocks != null && Client.DoneColorMaps &&
+                    Client.CsStartup.ItemShapesPrerequisites == 1 &&
+                    Client.CsStartup.BlockShapesPrerequisites == 1 &&
+                    Client.CsStartup.TryJoinEntityCollectionThread(10) &&
+                    !HasActiveClientStartupPoolTasks());
+    Client.ExecuteMainThreadTasks(0f);
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.EntityAtlasManager.UnknownTexturePos != null &&
+                    !HasActiveClientStartupPoolTasks());
+    while (Client.GameLaunchTasks.Count > 0) {
+      ThrowIfAssetLoadingFailedOrTimedOut(deadline, waitForSpawn: false);
+      Client.ExecuteMainThreadTasks(0f);
+    }
+
+    // Phase 2: Run item-atlas collection to completion (leaving its
+    // FinaliseTextureAtlas task queued so BeginItemTesselation waits until
+    // block collection finishes).
+    // Shared state: ItemAtlasManager, TesselatorManager.{itemshapes,
+    // itemloadingdone} (consumed by Phase 3's LoadBlockShapes),
+    // AssetManager texture data, and Client.GameLaunchTasks.
+    Client.CsStartup.StartLoadingItemShapesWhenReady();
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.CsStartup.TryJoinItemCollectionThread(10));
+
+    // Phase 3: Run block-atlas collection to completion (after colormaps have
+    // already finished writing BlockAtlasManager.textureNamesDict).
+    // Shared state: BlockAtlasManager.textureNamesDict (collides with Phase 1's
+    // LoadColorMaps), TesselatorManager.{activeThreads, itemshapes,
+    // itemloadingdone, shapes}, Client.DoneBlockAndItemShapeLoading (read by
+    // Phase 4's BeginItemTesselation), AssetManager texture data, and
+    // Client.GameLaunchTasks.
+    Client.CsStartup.StartLoadingBlockShapesWhenReady();
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.CsStartup.TryJoinBlockCollectionThread(10));
+    Client.MusicEngine?.JoinThreads();
+
+    // Phase 4: Finalize item atlas (Stage A/B/C) and wait for Stage C (which
+    // runs on TyronThreadPool to compute atlas UVs, UnknownTexturePos, and
+    // average/random colors, dispose CPU pixel buffers, and invoke
+    // BeginItemTesselation) to finish enqueueing its tasks on GameLaunchTasks
+    // before starting block finalization.
+    // Shared state: ItemAtlasManager, Client.GameLaunchTasks (collides with
+    // Phase 5's Stage C_block), and Client.DoneBlockAndItemShapeLoading
+    // (already set by Phase 3).
+    int expectedAfterItemStageC =
+        Client.GameLaunchTasks.Count - 1 +
+        (ClientSettings.OffThreadMipMapCreation ? 0 : 1) + 2;
+    Client.ExecuteMainThreadTasks(0f);
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.ItemAtlasManager.UnknownTexturePos != null &&
+                    Client.GameLaunchTasks.Count >= expectedAfterItemStageC &&
+                    !HasActiveClientStartupPoolTasks());
+
+    // Phase 5: Finalize block atlas (Stage A/B/C) and wait for Stage C to
+    // invoke HandleServerAssets_Step9 (enqueueing its task on GameLaunchTasks).
+    // Shared state: BlockAtlasManager and Client.GameLaunchTasks (collides with
+    // Phase 4's Stage C_item and Phase 6's ExecuteMainThreadTasks).
+    int expectedAfterBlockStageC =
+        Client.GameLaunchTasks.Count - 1 +
+        (ClientSettings.OffThreadMipMapCreation ? 0 : 1) + 1;
+    Client.ExecuteMainThreadTasks(0f);
+    WaitUntil(deadline, waitForSpawn: false,
+              () => Client.BlockAtlasManager.UnknownTexturePos != null &&
+                    Client.GameLaunchTasks.Count >= expectedAfterBlockStageC &&
+                    !HasActiveClientStartupPoolTasks());
+
+    // Phase 6: Drain item tessellation, Step 9 + async block tessellation
+    // (waiting for both async tessellation tasks to finish before draining
+    // further GameLaunchTasks), Steps 10/11, OnAllAssetsLoaded, and spawn.
+    // Shared state:
+    // - TesselateBlocksForInventory_ASync writes Client.GameLaunchTasks
+    //   (enqueuing FinishInventoryMeshes) and FinishedAsyncBlockTesselation.
+    // - TesselateBlocks_Async writes TesselatorManager.blockModelDatas and
+    //   FinishedAsyncBlockTesselation (runs in parallel with inventory
+    //   tessellation).
+    // - OnAllAssetsLoadedAndClientJoined nulls AssetManager IAsset.Data for
+    //   AssetCategory.textures (safe now that Phases 1-3 already exited).
+    bool waitedForBlockTesselation = false;
+    while (true) {
+      ThrowIfAssetLoadingFailedOrTimedOut(deadline, waitForSpawn);
+      if (waitForSpawn && waitedForBlockTesselation) {
+        Client.networkProc.OnSeperateThreadGameTick(0.05f);
+      }
+      if (Client.BlocksReceivedAndLoaded &&
+          Client.BlockAtlasManager.UnknownTexturePos != null &&
+          Client.ItemAtlasManager.UnknownTexturePos != null &&
+          Client.EntityAtlasManager.UnknownTexturePos != null &&
+          Client.TesselatorManager.itemModelRefsInventory != null &&
+          (!waitForSpawn || (Client.Spawned && Client.EntityPlayer != null)) &&
+          Client.GameLaunchTasks.Count == 0 &&
+          !HasActiveClientStartupPoolTasks()) {
+        break;
+      }
+
+      int launchTasksBefore = Client.GameLaunchTasks.Count;
+      Client.ExecuteMainThreadTasks(0f);
+      if (!waitedForBlockTesselation && !Client.AssetLoadingOffThread) {
+        WaitUntil(
+            deadline, waitForSpawn: false,
+            () => Client.TesselatorManager.FinishedAsyncBlockTesselation >= 2 &&
+                  !HasActiveClientStartupPoolTasks());
+        waitedForBlockTesselation = true;
+      } else if (launchTasksBefore == 0) {
+        Thread.Sleep(1);
+      }
+    }
+
+    Client.CsStartup.JoinCollectionThreads();
+    Client.MusicEngine?.JoinThreads();
+  }
+
+  private void WaitUntil(Stopwatch deadline, bool waitForSpawn,
+                         Func<bool> cond) {
+    while (!cond()) {
+      ThrowIfAssetLoadingFailedOrTimedOut(deadline, waitForSpawn);
+      Thread.Sleep(1);
+    }
+  }
+
+  private void ThrowIfAssetLoadingFailedOrTimedOut(Stopwatch deadline,
+                                                   bool waitForSpawn) {
+    if (!Client.KillNextFrame && deadline.ElapsedMilliseconds < 60000) {
+      return;
+    }
+    string reason = Client.KillNextFrame
+                        ? "Client startup thread crashed during real " +
+                              "ClientSystemStartup asset loading "
+                        : "TestClient timed out waiting for real " +
+                              "ClientSystemStartup asset loading to complete ";
     throw new InvalidOperationException(
-        "TestClient timed out waiting for real ClientSystemStartup asset " +
-        "loading to complete " +
+        reason +
         $"(BlocksReceivedAndLoaded={Client.BlocksReceivedAndLoaded}, " +
         $"BlockAtlas={Client.BlockAtlasManager.UnknownTexturePos != null}, " +
         $"ItemAtlas={Client.ItemAtlasManager.UnknownTexturePos != null}, " +
         $"EntityAtlas={Client.EntityAtlasManager.UnknownTexturePos != null}, " +
         $"ItemMeshes={Client.TesselatorManager.itemModelRefsInventory != null}, " +
-        $"GameLaunchTasks={Client.GameLaunchTasks.Count}).\n" +
+        $"GameLaunchTasks={Client.GameLaunchTasks.Count}, " +
+        $"Spawned={Client.Spawned}, " +
+        $"EntityPlayer={Client.EntityPlayer != null}, " +
+        $"WaitForSpawn={waitForSpawn}).\n" +
         $"Client logs:\n{Logger?.FormatCapturedLogs()}");
   }
 
@@ -507,6 +853,350 @@ public class TestClient : IDisposable {
     }
   }
 
+  /// <summary>
+  /// Deterministically advances the client by <paramref name="count"/> ticks of
+  /// <paramref name="stepMillis"/> simulated milliseconds: drains incoming
+  /// server packets, executes main-thread tasks, triggers game ticks, and runs
+  /// <c>EnumRenderStage.Done</c> (driving
+  /// <see cref="SystemMouseInWorldInteractions"/> picking and click input).
+  /// </summary>
+  public void StepTicks(int count = 1, int stepMillis = 50) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentOutOfRangeException.ThrowIfNegative(count);
+    ArgumentOutOfRangeException.ThrowIfNegative(stepMillis);
+
+    float dt = stepMillis / 1000f;
+    _glContext.MakeCurrent();
+    for (int i = 0; i < count; i++) {
+      _realPlatform.UptimeStopwatch.AdvanceMilliseconds(stepMillis);
+      Client.InWorldStopwatch.AdvanceMilliseconds(stepMillis);
+      // Matches ClientThread.Process() polling the "networkproc" thread.
+      Client.networkProc.OnSeperateThreadGameTick(dt);
+      SimulateMainGameLoop(dt);
+    }
+  }
+
+  // Simulates ClientMain.MainGameLoop() (draining queued network/main-thread
+  // tasks before running the tick/done stages so newly received packets apply
+  // on the same step).
+  private void SimulateMainGameLoop(float dt) {
+    Client.ExecuteMainThreadTasks(dt);
+    if (Client.BlocksReceivedAndLoaded && Client.Spawned) {
+      SimulateMainRenderLoop(dt);
+      // Call real RenderToDefaultFramebuffer() with ShouldRender2DOverlays
+      // temporarily disabled so simulation ticks run PerspectiveMode,
+      // GlDepthFunc, and EnumRenderStage.Done without redrawing every open 2D
+      // HUD/dialog on each tick (GlPopMatrix guards Count > 1 so skipping
+      // OrthoMode is safe).
+      bool prevOverlays = Client.ShouldRender2DOverlays;
+      Client.ShouldRender2DOverlays = false;
+      try {
+        Client.RenderToDefaultFramebuffer(dt);
+      } finally {
+        Client.ShouldRender2DOverlays = prevOverlays;
+      }
+    }
+  }
+
+  // Simulates ClientMain.MainRenderLoop()'s game-tick dispatch without running
+  // per-frame mouse/camera updates or 3D shadow/opaque/OIT render passes on
+  // every headless tick.
+  private void SimulateMainRenderLoop(float dt) {
+    _ = dt;
+    Client.eventManager?.TriggerGameTick(Client.InWorldEllapsedMs, Client);
+  }
+
+  /// <summary>
+  /// Alternates ticking the connected <see cref="TestServer"/> and this
+  /// <see cref="TestClient"/> so packets flow in both directions.
+  /// </summary>
+  public void SyncWithServer(int rounds = 5, int stepMillis = 50) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentOutOfRangeException.ThrowIfNegative(rounds);
+    ArgumentOutOfRangeException.ThrowIfNegative(stepMillis);
+    for (int i = 0; i < rounds; i++) {
+      _server.StepTicks(1, stepMillis);
+      StepTicks(1, stepMillis);
+    }
+  }
+
+  /// <summary>
+  /// Returns the first loaded <see cref="GuiDialog"/> of type
+  /// <typeparamref name="T"/>, or <c>null</c> if none is registered.
+  /// </summary>
+  public T FindDialog<T>()
+      where T : GuiDialog {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    return Api.Gui.LoadedGuis.OfType<T>().FirstOrDefault();
+  }
+
+  /// <summary>
+  /// Invokes the registered handler for <paramref name="hotkeyCode"/> (for
+  /// example, <c>"inventorydialog"</c>, <c>"toolmodeselect"</c>,
+  /// <c>"worldmapdialog"</c>, or <c>"handbook"</c>).
+  /// <para>The authoritative complete list for a running client is
+  /// <c>Api.Input.HotKeys</c> (<c>Code</c> mapped to human-readable
+  /// <c>Name</c>), because core built-in codes live in
+  /// <c>HotkeyManager.RegisterDefaultHotKeys()</c> inside closed-source
+  /// <c>VintagestoryLib</c>. Mod-added codes appear in <c>RegisterHotKey</c>
+  /// calls in the public <c>anegostudios/vsessentialsmod</c> and
+  /// <c>anegostudios/vssurvivalmod</c> repositories (such as
+  /// <c>"worldmapdialog"</c>, <c>"worldmaphud"</c>, <c>"handbook"</c>, and
+  /// <c>"journal"</c>). The official wiki has no complete hotkey-code table,
+  /// the in-game Controls screen displays only localized names,
+  /// <c>assets/game/lang/en.json</c> embeds only a subset inside
+  /// <c>&lt;hk&gt;...&lt;/hk&gt;</c> tags, and <c>clientsettings.json</c>'s
+  /// <c>keyMapping</c> lists customized bindings (or all registered codes after
+  /// resetting key mappings).</para>
+  /// </summary>
+  public bool TriggerHotKey(string hotkeyCode) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentException.ThrowIfNullOrEmpty(hotkeyCode);
+    if (!Api.Input.HotKeys.TryGetValue(hotkeyCode, out HotKey hotkey)) {
+      throw new KeyNotFoundException(
+          $"Hotkey '{hotkeyCode}' is not registered on this TestClient.");
+    }
+    if (hotkey.Handler == null) {
+      throw new InvalidOperationException(
+          $"Hotkey '{hotkeyCode}' has no handler registered.");
+    }
+    // Invoke HotKey.Handler directly by hotkey code (matching
+    // ClientSystemStartup.HandleLevelFinalize's escapemenudialog call) rather
+    // than synthesizing a KeyEvent for HotkeyManager.TriggerHotKey(), which
+    // matches by physical key bindings, modifier state, and game mode.
+    return hotkey.Handler(hotkey.CurrentMapping);
+  }
+
+  /// <summary>
+  /// Simulates a single press-and-release (or held) right-click targeting
+  /// nothing so Vintage Story routes directly to the active held item via
+  /// <c>HandleMouseInteractionsNoBlockSelected</c> (for example, eating food
+  /// via <c>client.RightClick(holdMillis: 1200)</c>).
+  /// <para>Clears both <c>BlockSelection</c> and <c>EntitySelection</c> for the
+  /// click. When <paramref name="holdMillis"/> &gt; 0 and a held-item
+  /// interaction starts, delivers <c>StartHeldItemUse</c> at <c>t = 0</c>,
+  /// steps server and client clocks together in 50 ms increments (driving
+  /// <c>OnHeldUseStep</c> via <c>HandleHandInteraction</c>), and finally
+  /// releases right-click to run <c>OnHeldUseCancel(..., ReleasedMouse)</c>,
+  /// <c>OnHeldUseStop</c>, and <c>StopHeldItemUse</c>.</para>
+  /// </summary>
+  /// <param name="shiftKey">Whether Shift is held during the click.</param>
+  /// <param name="holdMillis">Simulated milliseconds to hold right-click before
+  /// releasing; defaults to <c>0</c> for an immediate
+  /// click-and-release.</param>
+  public void RightClick(bool shiftKey = false, int holdMillis = 0) {
+    RightClickInternal(null, null, shiftKey, holdMillis);
+  }
+
+  /// <summary>
+  /// Simulates a single press-and-release (or held) right-click targeting
+  /// <paramref name="blockSelection"/> through Vintage Story's real
+  /// <see cref="SystemMouseInWorldInteractions"/> flow
+  /// (<c>HandleMouseInteractionsBlockSelected</c>, respecting
+  /// <paramref name="shiftKey"/>, <c>HeldPriorityInteract</c>, and
+  /// <c>PlacedPriorityInteract</c>).
+  /// <para>Relative to the lifecycle documented on
+  /// <see href="https://wiki.vintagestory.at/Modding:Right_click_events"/>,
+  /// this runs the <c>start</c> phase (<c>OnBlockInteractStart</c>,
+  /// <c>OnHeldInteractStart</c>, or <c>OnBlockBuild</c>, sending
+  /// <c>StartBlockUse</c>, <c>StartHeldItemUse</c>, or
+  /// <c>BlockPlaceOrBreak</c>). When <paramref name="holdMillis"/> &gt; 0 and
+  /// an interaction starts, it delivers <c>Start*</c> to the server at
+  /// <c>t = 0</c> and steps server and client clocks together in 50 ms
+  /// increments (driving <c>OnGameTick</c> → <c>HandleHandInteraction</c> for
+  /// <c>OnXXInteractStep</c> and <c>StepBlockUse</c>/<c>StepHeldItemUse</c>
+  /// without raycasting away <paramref name="blockSelection"/> or starting a
+  /// second click if the interaction finishes early). Finally, if the
+  /// interaction is still active, it releases right-click and runs
+  /// <c>HandleHandInteraction</c> (<c>OnXXInteractCancel(...,
+  /// ReleasedMouse)</c> on the client—which does not run on the server—plus one
+  /// <c>OnXXInteractStep</c> if cancel was rejected, followed by
+  /// <c>OnXXInteractStop</c> and <c>StopBlockUse</c>/<c>StopHeldItemUse</c> on
+  /// both client and server).</para>
+  /// <para>Non-<c>ReleasedMouse</c> cancel reasons (<c>MovedAway</c>,
+  /// <c>ChangeSlot</c>, <c>Dropped</c>, <c>Death</c>) still require driving the
+  /// underlying state or calling <c>Api.Network.SendHandInteraction</c>
+  /// directly.</para>
+  /// </summary>
+  /// <param name="blockSelection">Block targeted by the right-click.</param>
+  /// <param name="shiftKey">Whether Shift is held during the click.</param>
+  /// <param name="holdMillis">Simulated milliseconds to hold right-click before
+  /// releasing; defaults to <c>0</c> for an immediate
+  /// click-and-release.</param>
+  public void RightClick(BlockSelection blockSelection, bool shiftKey = false,
+                         int holdMillis = 0) {
+    ArgumentNullException.ThrowIfNull(blockSelection);
+    RightClickInternal(blockSelection, null, shiftKey, holdMillis);
+  }
+
+  /// <summary>
+  /// Simulates a single press-and-release (or held) right-click targeting
+  /// <paramref name="entitySelection"/> through Vintage Story's real
+  /// <see cref="SystemMouseInWorldInteractions"/> flow.
+  /// <para>Clears <c>BlockSelection</c> and invokes
+  /// <c>HandleMouseInteractionsNoBlockSelected</c>, which first attempts to use
+  /// the active held item against the entity
+  /// (<c>SendHandInteraction</c> with <c>OnEntityId</c>, supporting
+  /// <paramref name="holdMillis"/>). If the held item does not handle the
+  /// click, it invokes <c>Entity.OnInteract(..., EnumInteractMode.Interact)</c>
+  /// on the client and sends <c>ClientPackets.EntityInteraction</c> (packet ID
+  /// 17), causing the server to fire
+  /// <c>IServerEventAPI.OnPlayerInteractEntity</c> and
+  /// <c>Entity.OnInteract(..., EnumInteractMode.Interact)</c>.</para>
+  /// </summary>
+  /// <param name="entitySelection">Entity targeted by the right-click.
+  /// <see cref="EntitySelection.Entity"/> must belong to this
+  /// <see cref="TestClient"/>'s client world (for example, looked up via
+  /// <c>client.World.GetEntityById(id)</c>). Omitted <c>Position</c>,
+  /// <c>HitPosition</c>, and <c>Face</c> fields default to the entity's
+  /// position, zero, and <see cref="BlockFacing.NORTH"/> respectively.</param>
+  /// <param name="shiftKey">Whether Shift is held during the click.</param>
+  /// <param name="holdMillis">Simulated milliseconds to hold right-click before
+  /// releasing; defaults to <c>0</c> for an immediate
+  /// click-and-release.</param>
+  public void RightClick(EntitySelection entitySelection, bool shiftKey = false,
+                         int holdMillis = 0) {
+    ArgumentNullException.ThrowIfNull(entitySelection);
+    RightClickInternal(null, entitySelection, shiftKey, holdMillis);
+  }
+
+  private void RightClickInternal(BlockSelection blockSelection,
+                                  EntitySelection entitySelection,
+                                  bool shiftKey, int holdMillis) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentOutOfRangeException.ThrowIfNegative(holdMillis);
+    if (Client.EntityPlayer == null) {
+      throw new InvalidOperationException(
+          "Cannot right-click without a connected player.");
+    }
+    if (_mouseInWorld == null) {
+      throw new InvalidOperationException(
+          "Cannot right-click when SystemMouseInWorldInteractions " +
+          "is excluded by ClientOptions.DenySystems.");
+    }
+    if (entitySelection != null) {
+      if (entitySelection.Entity == null) {
+        throw new ArgumentException("EntitySelection.Entity must not be null.",
+                                    nameof(entitySelection));
+      }
+      if (entitySelection.Entity.World != World) {
+        throw new ArgumentException(
+            "EntitySelection.Entity must belong to this TestClient's client " +
+                "world (look it up via client.World.GetEntityById(id)).",
+            nameof(entitySelection));
+      }
+    }
+
+    _glContext.MakeCurrent();
+    BlockSelection prevSelection = Client.EntityPlayer.BlockSelection;
+    EntitySelection prevEntitySelection = Client.EntityPlayer.EntitySelection;
+    bool prevShift = Client.EntityPlayer.Controls.ShiftKey;
+    bool prevRight = Client.InWorldMouseState.Right;
+    bool prevGrabbed = Client.MouseGrabbed;
+    try {
+      Client.EntityPlayer.BlockSelection = blockSelection?.Clone();
+      if (entitySelection == null) {
+        // Clear EntitySelection so a stray entity cannot intercept a
+        // held-item-only or block click.
+        Client.EntityPlayer.EntitySelection = null;
+      } else {
+        // EntitySelection.Clone(), ClientPackets.EntityInteraction(), and
+        // ClientMain.SendHandInteraction() dereference Position, HitPosition,
+        // and Face without null checks.
+        Client.EntityPlayer.EntitySelection = new EntitySelection {
+          Entity = entitySelection.Entity,
+          Position =
+              (entitySelection.Position ?? entitySelection.Entity.Pos.XYZ)
+                  .Clone(),
+          Face = entitySelection.Face ?? BlockFacing.NORTH,
+          HitPosition = (entitySelection.HitPosition ?? new Vec3d()).Clone(),
+          SelectionBoxIndex = entitySelection.SelectionBoxIndex
+        };
+      }
+      Client.EntityPlayer.Controls.ShiftKey = shiftKey;
+      Client.InWorldMouseState.Right = true;
+      Client.MouseGrabbed = true;
+      if (shiftKey != prevShift) {
+        SimulatePlayerControlSendShiftKey(shiftKey);
+      }
+      // HandleMouseInteractions*Selected ignores clicks within its 250 ms
+      // BuildRepeatDelay cooldown (InWorldEllapsedMs - lastbuildMilliseconds).
+      // Because TestClient freezes InWorldStopwatch, advancing 300 ms ensures
+      // repeated RightClick calls are not silently dropped.
+      Client.InWorldStopwatch.AdvanceMilliseconds(300);
+      SimulateUpdatePickingRightClick();
+      if (holdMillis > 0 &&
+          Client.EntityPlayer.Controls.HandUse != EnumHandInteract.None) {
+        // Deliver Start* at t = 0 so server Controls.UsingBeginMS matches the
+        // start of the simulated hold duration.
+        _server.StepTicks(1, 0);
+        const int holdStepMs = 50;
+        for (int elapsed = 0;
+             elapsed < holdMillis &&
+             Client.EntityPlayer.Controls.HandUse != EnumHandInteract.None;) {
+          int tickMs = Math.Min(holdStepMs, holdMillis - elapsed);
+          elapsed += tickMs;
+          float dt = tickMs / 1000f;
+          _server.StepTicks(1, tickMs);
+          _realPlatform.UptimeStopwatch.AdvanceMilliseconds(tickMs);
+          Client.InWorldStopwatch.AdvanceMilliseconds(tickMs);
+          Client.networkProc.OnSeperateThreadGameTick(dt);
+          Client.ExecuteMainThreadTasks(dt);
+          // Run game ticks (driving SystemMouseInWorldInteractions.OnGameTick
+          // -> HandleHandInteraction) without running UpdatePicking's raycast
+          // or starting a second click once HandUse returns to None.
+          SimulateMainRenderLoop(dt);
+        }
+      }
+      // Release the right mouse button and run HandleHandInteraction if the
+      // interaction is still active, so OnXXInteractCancel(ReleasedMouse) ->
+      // OnXXInteractStop run on the client and StopBlockUse / StopHeldItemUse
+      // reach the server (clearing server Controls.HandUse).
+      if (Client.EntityPlayer.Controls.HandUse != EnumHandInteract.None) {
+        Client.InWorldMouseState.Right = false;
+        _mouseInWorld.HandleHandInteractionInternal(0.05f);
+      }
+      if (holdMillis > 0) {
+        // Flush Stop* to the server at the exact end of the hold duration.
+        _server.StepTicks(1, 0);
+      }
+    } finally {
+      if (shiftKey != prevShift) {
+        SimulatePlayerControlSendShiftKey(prevShift);
+      }
+      Client.InWorldMouseState.Right = prevRight;
+      Client.EntityPlayer.Controls.ShiftKey = prevShift;
+      Client.EntityPlayer.Controls.HandUse = EnumHandInteract.None;
+      Client.EntityPlayer.BlockSelection = prevSelection;
+      Client.EntityPlayer.EntitySelection = prevEntitySelection;
+      Client.MouseGrabbed = prevGrabbed;
+    }
+  }
+
+  // Simulates SystemPlayerControl.SendServerPackets() for ShiftKey without
+  // registering SystemPlayerControl.OnGameTick (which overwrites
+  // EntityControls from KeyboardState every 20 ms).
+  private void SimulatePlayerControlSendShiftKey(bool down) {
+    Client.SendPacketClient(new Packet_Client {
+      Id = Packet_ClientIdEnum.MoveKeyChange,
+      MoveKeyChange =
+          new Packet_MoveKeyChange { Key = (int)EnumEntityAction.ShiftKey,
+                                     Down = down ? 1 : 0 }
+    });
+  }
+
+  // Simulates SystemMouseInWorldInteractions.UpdatePicking() by skipping
+  // UpdateCurrentSelection()'s 3D camera raycast and dispatching to the real
+  // HandleMouseInteractionsNoBlockSelected() or
+  // HandleMouseInteractionsBlockSelected() handler.
+  private void SimulateUpdatePickingRightClick() {
+    if (Client.EntityPlayer.BlockSelection == null) {
+      _mouseInWorld.HandleMouseInteractionsNoBlockSelectedInternal(0.05f);
+    } else {
+      _mouseInWorld.HandleMouseInteractionsBlockSelectedInternal(0.05f);
+    }
+  }
+
   private static bool IsExcludedRenderer(IRenderer renderer,
                                          HashSet<object> excludedTargets,
                                          bool excludeOit) {
@@ -539,7 +1229,19 @@ public class TestClient : IDisposable {
     try {
       _glContext?.MakeCurrent();
 
+      if (ServerPlayer != null && !_server.Server.ShuttingDown) {
+        _server.DisconnectPlayer(ServerPlayer);
+      }
+
       if (Client != null) {
+        if (Client.eventManager != null) {
+          if (_onDialogOpenedHandler != null) {
+            Client.eventManager.OnDialogOpened.Remove(_onDialogOpenedHandler);
+          }
+          if (_onDialogClosedHandler != null) {
+            Client.eventManager.OnDialogClosed.Remove(_onDialogClosedHandler);
+          }
+        }
         // GuiManager.Dispose() only disposes LoadedGuis; dispose any temporary
         // dialogs opened without registering in LoadedGuis (such as
         // GuiDialogBlockEntityInventory).

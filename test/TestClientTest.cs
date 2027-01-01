@@ -2,6 +2,7 @@ using Delightful.StoryTest.Extensions;
 
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client;
@@ -83,6 +84,13 @@ public class TestClientTest {
           () => new TestClient(server, new ClientOptions { WindowWidth = 0 }));
     } finally {
       first.Dispose();
+    }
+
+    try {
+      Assert.ThrowsExactly<InvalidOperationException>(
+          () => new TestClient(server,
+                               new ClientOptions { ConnectPlayer = true }));
+    } finally {
       server.Dispose();
     }
 
@@ -136,6 +144,7 @@ public class TestClientTest {
     // Assets-only server: TestClient decodes Packet_ServerAssets, block
     // shapes, and texture atlases via real HandleServerAssets_Initial().
     using TestClient client = new(server);
+    Assert.IsNull(client.ServerPlayer);
 
     // 1. Tessellate a standard cube block (rock-granite) and check its atlas
     //    position and UVs.
@@ -221,6 +230,289 @@ public class TestClientTest {
       client.Api.Event.EnqueueMainThreadTask(() => ran = true, "test-task");
     });
     Assert.IsTrue(client.RunMainTasksUntil(5000, () => ran));
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void RepeatedClientCreationAndDisposalLeaveServerIntact() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    for (int i = 0; i < 2; i++) {
+      using TestClient client =
+          new(server,
+              new ClientOptions { PlayerName = $"player{i}",
+                                  PlayerUid = $"uid-player-{i}",
+                                  SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+      Assert.IsNotNull(client.ServerPlayer);
+      Assert.IsTrue(client.Client.Spawned);
+      Block clientGranite =
+          client.World.GetBlock(new AssetLocation("game:rock-granite"));
+      client.Api.Tesselator.TesselateBlock(clientGranite, out MeshData mesh);
+      Assert.IsGreaterThan(0, mesh.VerticesCount);
+      AssertNoErrors(server, client);
+    }
+
+    Assert.IsEmpty(server.Server.Clients);
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Assert.IsNotNull(granite);
+    server.World.BlockAccessor.SetBlock(granite.Id, new BlockPos(2, 2, 2));
+    Assert.AreEqual(granite.Id, server.World.BlockAccessor.GetBlockId(
+                                    new BlockPos(2, 2, 2)));
+    Assert.IsEmpty(server.Logger.Errors,
+                   "Unexpected server errors:\n" +
+                       server.Logger.FormatCapturedLogs());
+  }
+
+  [TestMethod]
+  public void ConnectedClientSyncsBlocksTriggersHotKeyAndRightClicksChest() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "chest.json"];
+    using TestServer server = new(options);
+
+    // Build a 3-block granite platform at y = 1 and place a chest at (6, 2, 4).
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    Block chest = server.World.GetBlock(new AssetLocation("game:chest-east"));
+    Assert.IsNotNull(chest);
+    BlockPos chestPos = new(6, 2, 4);
+    server.World.BlockAccessor.SetBlock(chest.Id, chestPos);
+    Assert.IsInstanceOfType<BlockEntityGenericTypedContainer>(
+        server.World.BlockAccessor.GetBlockEntity(chestPos));
+
+    ClientOptions clientOptions =
+        new() { PlayerName = "tester", PlayerUid = "uid-tester",
+                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) };
+    using TestClient client = new(server, clientOptions);
+
+    GuiDialog openedInventory = null;
+    GuiDialog closedInventory = null;
+    GuiDialogBlockEntityInventory openedChestDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogInventory) {
+        openedInventory = dialog;
+      } else if (dialog is GuiDialogBlockEntityInventory invDialog) {
+        openedChestDialog = invDialog;
+      }
+    };
+    client.DialogClosed += dialog => {
+      if (dialog is GuiDialogInventory) {
+        closedInventory = dialog;
+      }
+    };
+
+    GuiDialogInventory inventoryDialog =
+        client.FindDialog<GuiDialogInventory>();
+    Assert.IsNotNull(inventoryDialog);
+    Assert.IsTrue(client.TriggerHotKey("inventorydialog"));
+    Assert.IsTrue(inventoryDialog.IsOpened());
+    Assert.AreSame(inventoryDialog, openedInventory);
+    Assert.IsTrue(client.TriggerHotKey("inventorydialog"));
+    Assert.IsFalse(inventoryDialog.IsOpened());
+    Assert.AreSame(inventoryDialog, closedInventory);
+
+    // Let chunks and the chest block entity sync to the client naturally.
+    client.SyncWithServer(5);
+    Assert.AreEqual(chest.Code,
+                    client.World.BlockAccessor.GetBlock(chestPos).Code);
+    Assert.IsInstanceOfType<BlockEntityGenericTypedContainer>(
+        client.World.BlockAccessor.GetBlockEntity(chestPos));
+
+    client.RightClick(new BlockSelection(chestPos, BlockFacing.WEST, chest));
+    for (int i = 0; i < 10 && openedChestDialog == null; i++) {
+      server.StepTicks(1);
+      client.StepTicks(1);
+    }
+
+    Assert.IsNotNull(
+        openedChestDialog,
+        "Expected right-clicking the chest to open " +
+            "GuiDialogBlockEntityInventory.\n" + "Server errors:\n" +
+            server.Logger.FormatCapturedLogs() + "\nClient errors:\n" +
+            client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedChestDialog.IsOpened());
+    Assert.AreEqual(16, openedChestDialog.Inventory.Count);
+    Assert.AreEqual(EnumHandInteract.None,
+                    client.ServerPlayer.Entity.Controls.HandUse);
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void
+  ConnectPlayerFalseUsesAssetsOnlyModeAndSkipCharacterCreationFalseOpensDialog() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    using TestServer server = new(options);
+    server.SetChunkDBThreadPaused(true);
+    server.Api.WorldManager.LoadChunkColumnPriority(0, 0);
+    server.LoadChunksInline();
+
+    using (TestClient assetsOnly =
+               new(server, new ClientOptions { ConnectPlayer = false })) {
+      Assert.IsNull(assetsOnly.ServerPlayer);
+      Assert.IsNotNull(
+          assetsOnly.World.GetBlock(new AssetLocation("game:rock-granite")));
+      AssertNoErrors(server, assetsOnly);
+    }
+
+    using TestClient unskipped = new(server, new ClientOptions {
+      PlayerName = "newplayer", PlayerUid = "uid-newplayer",
+      SpawnPosition = new Vec3d(4.5, 2.0, 4.5), SkipCharacterCreation = false
+    });
+    Assert.IsNotNull(unskipped.ServerPlayer);
+    Assert.IsTrue(unskipped.Client.Spawned);
+    GuiDialogCreateCharacter createDialog =
+        unskipped.Api.Gui.OpenedGuis.OfType<GuiDialogCreateCharacter>()
+            .SingleOrDefault();
+    Assert.IsNotNull(createDialog);
+    Assert.IsTrue(createDialog.IsOpened());
+    AssertNoErrors(server, unskipped);
+  }
+
+  [TestMethod]
+  public void
+  HoldingRightClickEatsFoodAndIncreasesServerSaturationAndNutrition() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    options.AllowedItemFiles = ["bread.json", "rot.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+    Item bread =
+        server.World.GetItem(new AssetLocation("game:bread-spelt-perfect"));
+    Assert.IsNotNull(bread);
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "eater", PlayerUid = "uid-eater",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+    ItemSlot activeSlot =
+        client.ServerPlayer.InventoryManager.GetHotbarInventory()[0];
+    activeSlot.Itemstack = new ItemStack(bread, 2);
+    activeSlot.MarkDirty();
+
+    EntityBehaviorHunger serverHunger =
+        client.ServerPlayer.Entity.GetBehavior<EntityBehaviorHunger>();
+    Assert.IsNotNull(serverHunger);
+    serverHunger.Saturation = 500f;
+    serverHunger.GrainLevel = 0f;
+
+    client.SyncWithServer(3);
+    float satBefore = serverHunger.Saturation;
+    float grainBefore = serverHunger.GrainLevel;
+
+    // Holding briefly (below tryEatStop's 0.95 s threshold) cancels without
+    // consuming the bread or increasing nutrition.
+    client.RightClick(holdMillis: 200);
+    client.SyncWithServer(2);
+    Assert.AreEqual(2, activeSlot.StackSize);
+    Assert.AreEqual(grainBefore, serverHunger.GrainLevel);
+    Assert.IsLessThanOrEqualTo(satBefore, serverHunger.Saturation);
+    Assert.AreEqual(EnumHandInteract.None,
+                    client.ServerPlayer.Entity.Controls.HandUse);
+
+    // Holding past 1.0 s completes eating (bread-spelt-perfect grants 300
+    // satiety in the Grain category).
+    float satBeforeEat = serverHunger.Saturation;
+    client.RightClick(holdMillis: 1200);
+    client.SyncWithServer(2);
+    Assert.AreEqual(1, activeSlot.StackSize);
+    Assert.IsGreaterThan(satBeforeEat + 200f, serverHunger.Saturation);
+    Assert.IsGreaterThan(grainBefore, serverHunger.GrainLevel);
+    Assert.AreEqual(EnumHandInteract.None,
+                    client.ServerPlayer.Entity.Controls.HandUse);
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void CrouchRightClickingStrawDummyEntityPicksItUp() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    options.AllowedItemFiles = ["strawdummy.json"];
+    options.OtherAllowedAssetFiles[AssetCategory.entities] =
+        ["strawdummy.json"];
+    options.OtherAllowedAssetFiles[AssetCategory.shapes] = ["strawdummy.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+    EntityProperties dummyProps =
+        server.World.GetEntityType(new AssetLocation("game:strawdummy"));
+    Assert.IsNotNull(dummyProps);
+    Entity serverDummy = server.World.ClassRegistry.CreateEntity(dummyProps);
+    serverDummy.Pos.SetPos(5.5, 2.0, 4.5);
+    server.World.SpawnEntity(serverDummy);
+
+    int serverInteractCount = 0;
+    long lastEntityId = 0;
+    string lastPlayerUid = null;
+    int lastMode = -1;
+    server.Api.Event.OnPlayerInteractEntity +=
+        (Entity entity, IPlayer byPlayer, ItemSlot slot, Vec3d hitPosition,
+         int mode, ref EnumHandling handling) => {
+          serverInteractCount++;
+          lastEntityId = entity.EntityId;
+          lastPlayerUid = byPlayer.PlayerUID;
+          lastMode = mode;
+        };
+
+    using TestClient client = new(
+        server, new ClientOptions { PlayerName = "dummyuser",
+                                    PlayerUid = "uid-dummyuser",
+                                    SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+    client.SyncWithServer(5);
+
+    Entity clientDummy = client.World.GetEntityById(serverDummy.EntityId);
+    Assert.IsNotNull(clientDummy);
+    Assert.IsTrue(serverDummy.Alive);
+    Assert.IsTrue(clientDummy.Alive);
+
+    EntitySelection dummySel =
+        new() { Entity = clientDummy, Position = clientDummy.Pos.XYZ.Clone(),
+                HitPosition = new Vec3d(0.0, 1.0, 0.0),
+                Face = BlockFacing.WEST };
+    ItemSlot serverSlot0 =
+        client.ServerPlayer.InventoryManager.GetHotbarInventory()[0];
+    ItemSlot clientSlot0 =
+        client.World.Player.InventoryManager.GetHotbarInventory()[0];
+
+    // Plain right-click reaches the server entity-interaction handler, but
+    // EntityStrawDummy.OnInteract leaves the dummy in place without ShiftKey.
+    client.RightClick(dummySel);
+    client.SyncWithServer(3);
+    Assert.AreEqual(1, serverInteractCount);
+    Assert.AreEqual(serverDummy.EntityId, lastEntityId);
+    Assert.AreEqual("uid-dummyuser", lastPlayerUid);
+    Assert.AreEqual((int)EnumInteractMode.Interact, lastMode);
+    Assert.IsTrue(serverDummy.Alive);
+    Assert.IsTrue(serverSlot0.Empty);
+
+    // Crouch right-click picks up the straw dummy into the hotbar and calls
+    // Die() on the server entity.
+    client.RightClick(dummySel, shiftKey: true);
+    client.SyncWithServer(3);
+    Assert.AreEqual(2, serverInteractCount);
+    Assert.AreEqual(serverDummy.EntityId, lastEntityId);
+    Assert.AreEqual("uid-dummyuser", lastPlayerUid);
+    Assert.AreEqual((int)EnumInteractMode.Interact, lastMode);
+    // Entity.Die() despawns the straw dummy on the server, and
+    // ClientSystemEntities.HandleEntityDespawnPacket removes it from
+    // LoadedEntities without updating Alive on the detached client instance.
+    Assert.IsFalse(serverDummy.Alive);
+    Assert.IsNull(client.World.GetEntityById(serverDummy.EntityId));
+    Assert.IsFalse(client.ServerPlayer.Entity.Controls.ShiftKey);
+    Assert.IsFalse(serverSlot0.Empty);
+    Assert.AreEqual(1, serverSlot0.StackSize);
+    Assert.AreEqual(new AssetLocation("game:strawdummy"),
+                    serverSlot0.Itemstack.Collectible.Code);
+    Assert.IsFalse(clientSlot0.Empty);
+    Assert.AreEqual(new AssetLocation("game:strawdummy"),
+                    clientSlot0.Itemstack.Collectible.Code);
     AssertNoErrors(server, client);
   }
 

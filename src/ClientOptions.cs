@@ -3,15 +3,32 @@ using System.Collections.Generic;
 
 using Vintagestory;
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 
 namespace Delightful.StoryTest;
 
 /// <summary>
-/// Configuration options for a headless <c>TestClient</c> paired with a
+/// Configuration options for a headless <see cref="TestClient"/> paired with a
 /// <see cref="TestServer"/>.
 /// </summary>
 public class ClientOptions {
+  /// <summary>
+  /// Display name used when connecting this client's player to the server.
+  /// </summary>
+  public string PlayerName = "testplayer";
+
+  /// <summary>
+  /// Unique player identifier used when connecting this client's player to the
+  /// server.
+  /// </summary>
+  public string PlayerUid = "testplayer-uid";
+
+  /// <summary>
+  /// Initial world position where the player entity is spawned on join.
+  /// </summary>
+  public Vec3d SpawnPosition = new(0.5, 2.0, 0.5);
+
   /// <summary>
   /// Virtual window width in pixels used for GUI layout and scissor clipping.
   /// </summary>
@@ -57,8 +74,41 @@ public class ClientOptions {
   public HashSet<string> AllowedTextureFiles = null;
 
   /// <summary>
-  /// Replacement logger used by <c>TestClient</c>. Defaults to an in-memory
-  /// <see cref="TestLogger"/>.
+  /// Controls whether <see cref="TestClient"/> connects a live loopback player
+  /// to the paired <see cref="TestServer"/>.
+  /// <para>Leave connected for gameplay tests involving synced chunks and block
+  /// entities, inventories, <see cref="TestClient.RightClick"/>, dialogs
+  /// or HUDs, <c>EntityPlayer</c>, and client-server packets. Disable for fast
+  /// assets-only tests (~1 s) that only need client <c>ModSystem</c>s, shape
+  /// tessellation, texture atlases, or runtime <c>CompositeTexture</c>
+  /// baking.</para>
+  /// <para>When connected, access the player server-side via
+  /// <see cref="TestClient.ServerPlayer"/> (<c>null</c> in assets-only mode)
+  /// and client-side via <c>TestClient.World.Player</c> or
+  /// <c>TestClient.Client.EntityPlayer</c>.</para>
+  /// <para>When <c>null</c> (default), connects automatically on Tiers 2–5 and
+  /// runs assets-only on Tier 1 (<see cref="ServerOptions.AssetsOnly"/>).
+  /// Setting <c>false</c> on Tiers 2–5 works and boots in assets-only mode.
+  /// Setting <c>true</c> on Tier 1 throws
+  /// <see cref="InvalidOperationException"/> because Tier 1 excludes the server
+  /// chunk and entity-simulation systems (<c>ServerSystemSupplyChunks</c>,
+  /// <c>ServerSystemEntitySimulation</c>) required for player join.</para>
+  /// </summary>
+  public bool? ConnectPlayer = null;
+
+  /// <summary>
+  /// When <c>true</c> (default) and connecting a player whose
+  /// <c>"createCharacter"</c> moddata is unset, marks character creation
+  /// complete on the paired <see cref="TestServer"/> player before joining so
+  /// <c>CharacterSystem</c> sends <c>DidSelect = true</c> instead of opening
+  /// <c>GuiDialogCreateCharacter</c> and pausing the game. Set to <c>false</c>
+  /// when testing the first-join character creation flow.
+  /// </summary>
+  public bool SkipCharacterCreation = true;
+
+  /// <summary>
+  /// Replacement logger used by <see cref="TestClient"/>. Defaults to an
+  /// in-memory <see cref="TestLogger"/>.
   /// </summary>
   public Logger Logger = new TestLogger();
 
@@ -100,7 +150,7 @@ public class ClientOptions {
   // ClientSystems that break headless deterministic tests:
   // - SystemMusicEngine: spawns background music loading/playback threads.
   // - SystemPlayerControl: overwrites EntityPlayer.Controls from KeyboardState
-  //   every 20 ms, breaking programmatic player input and RightClickBlock.
+  //   every 20 ms, breaking programmatic player input and RightClick.
   // - SystemRenderNightSky: spawns a background TyronThreadPool task
   //   (NightSky.LoadBitMaps) reading star PNGs off-thread.
   // - SystemRenderTerrain: allocates ChunkRenderer GPU pools across all 7

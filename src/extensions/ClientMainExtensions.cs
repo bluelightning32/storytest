@@ -14,6 +14,8 @@ internal static class ClientMainExtensions {
       GetNonPublicField("_clientThreadsCts");
   private static readonly FieldInfo ClientThreadsField =
       GetNonPublicField("clientThreads");
+  private static readonly FieldInfo AssetLoadingOffThreadField =
+      GetNonPublicField("AssetLoadingOffThread");
 
   private static FieldInfo GetNonPublicField(string fieldName) {
     return typeof(ClientMain)
@@ -48,5 +50,13 @@ internal static class ClientMainExtensions {
     /// </summary>
     public List<Thread> ClientThreads =>
         (List<Thread>)ClientThreadsField.GetValue(client);
+
+    /// <summary>
+    /// Reads <see cref="ClientMain"/>'s internal <c>AssetLoadingOffThread</c>
+    /// flag (cleared when <c>HandleServerAssets_Step9</c> begins async block
+    /// tessellation).
+    /// </summary>
+    public bool AssetLoadingOffThread =>
+        (bool)AssetLoadingOffThreadField.GetValue(client);
   }
 }
