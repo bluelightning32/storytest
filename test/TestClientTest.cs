@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Drawing;
 
 using Delightful.StoryTest.Extensions;
@@ -9,6 +10,7 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
@@ -734,6 +736,530 @@ public class TestClientTest {
     }
     Assert.IsGreaterThan(200, previewColors.Count);
     Assert.IsGreaterThan(1000, coolPixels);
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void OpeningInventoryDialogRendersBackpackAndCraftingGridToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "chest.json"];
+    options.AllowedItemFiles = ["handbasket.json", "hammer.json", "clay.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+    Assert.AreEqual(EnumGameMode.Survival,
+                    client.World.Player.WorldData.CurrentGameMode);
+
+    // Equip two handbaskets so survival backpack slots (indices 4+) exist, and
+    // populate both the backpack and the 3x3 crafting grid with items.
+    IInventory backpack =
+        client.ServerPlayer.InventoryManager.GetOwnInventory("backpack");
+    Item handbasket =
+        server.World.GetItem(new AssetLocation("game:basket-normal-reed"));
+    Assert.IsNotNull(handbasket);
+    backpack[0].Itemstack = new ItemStack(handbasket);
+    backpack[1].Itemstack = new ItemStack(handbasket);
+    backpack[0].MarkDirty();
+    backpack[1].MarkDirty();
+    backpack[4].Itemstack = new ItemStack(
+        server.World.GetBlock(new AssetLocation("game:chest-east")));
+    backpack[5].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:hammer-copper")));
+    backpack[6].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:clay-blue")), 12);
+    for (int i = 4; i <= 6; i++) {
+      backpack[i].MarkDirty();
+    }
+
+    IInventory crafting =
+        client.ServerPlayer.InventoryManager.GetOwnInventory("craftinggrid");
+    crafting[0].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:clay-blue")), 4);
+    crafting[1].Itemstack = new ItemStack(
+        server.World.GetBlock(new AssetLocation("game:rock-granite")), 2);
+    crafting[0].MarkDirty();
+    crafting[1].MarkDirty();
+
+    client.SyncWithServer(5);
+
+    GuiDialogInventory openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogInventory invDialog) {
+        openedDialog = invDialog;
+      }
+    };
+
+    Assert.IsTrue(client.TriggerHotKey("inventorydialog"));
+    Assert.IsNotNull(openedDialog,
+                     "Expected triggering 'inventorydialog' to open " +
+                         "GuiDialogInventory.\nServer logs:\n" +
+                         server.Logger.FormatCapturedLogs() +
+                         "\nClient logs:\n" +
+                         client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    string pngPath = RenderedDialogPath("inventory-dialog.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(200, rendered.Width);
+    Assert.IsGreaterThan(200, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void OpeningToolModeDialogForHammerOnAnvilRendersModesToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "anvil.json"];
+    options.AllowedItemFiles = ["hammer.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    Block anvil = server.World.GetBlock(new AssetLocation("game:anvil-copper"));
+    Assert.IsNotNull(anvil);
+    BlockPos anvilPos = new(6, 2, 4);
+    server.World.BlockAccessor.SetBlock(anvil.Id, anvilPos);
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+    Item hammer = server.World.GetItem(new AssetLocation("game:hammer-copper"));
+    Assert.IsNotNull(hammer);
+    IInventory hotbar =
+        client.ServerPlayer.InventoryManager.GetHotbarInventory();
+    hotbar[0].Itemstack = new ItemStack(hammer);
+    hotbar[0].MarkDirty();
+    client.ServerPlayer.InventoryManager.ActiveHotbarSlotNumber = 0;
+
+    client.SyncWithServer(5);
+
+    Block clientAnvil = client.World.BlockAccessor.GetBlock(anvilPos);
+    Assert.AreEqual(anvil.Code, clientAnvil.Code);
+    ItemSlot activeSlot = client.World.Player.InventoryManager.ActiveHotbarSlot;
+    Assert.AreEqual(hammer.Code, activeSlot.Itemstack?.Collectible.Code);
+
+    // ItemHammer.GetToolModes only returns smithing modes when targeting a
+    // BlockAnvil.
+    BlockSelection anvilSelection = new(anvilPos, BlockFacing.UP, clientAnvil);
+    client.World.Player.Entity.BlockSelection = anvilSelection;
+    SkillItem[] modes = activeSlot.Itemstack.Collectible.GetToolModes(
+        activeSlot, client.World.Player, anvilSelection);
+    Assert.IsNotNull(modes);
+    Assert.HasCount(6, modes);
+
+    GuiDialogToolMode openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogToolMode toolModeDialog) {
+        openedDialog = toolModeDialog;
+      }
+    };
+
+    Assert.IsTrue(client.TriggerHotKey("toolmodeselect"));
+    Assert.IsNotNull(openedDialog,
+                     "Expected triggering 'toolmodeselect' while holding a " +
+                         "hammer over an anvil to open GuiDialogToolMode.\n" +
+                         "Server logs:\n" + server.Logger.FormatCapturedLogs() +
+                         "\nClient logs:\n" +
+                         client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    string pngPath = RenderedDialogPath("tool-mode-hammer-anvil.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(200, rendered.Width);
+    Assert.IsGreaterThan(60, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void HudStatbarRendersHealthSatietyOxygenAndTemporalGearToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    options.AllowedItemFiles = ["hammer.json"];
+    using TestServer server = new(options);
+
+    // Enable temporal stability before TestClient initializes HudHotbar so the
+    // temporal gear texture is generated.
+    server.World.Config.SetBool("temporalStability", true);
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+    IInventory hotbarInv =
+        client.ServerPlayer.InventoryManager.GetHotbarInventory();
+    hotbarInv[0].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:hammer-copper")));
+    hotbarInv[0].MarkDirty();
+
+    // Lower health, saturation, oxygen (oxygen hides when full), and temporal
+    // stability so all bars and the gear render visibly.
+    SyncedTreeAttribute attrs = client.ServerPlayer.Entity.WatchedAttributes;
+    ITreeAttribute health = attrs.GetOrAddTreeAttribute("health");
+    health.SetFloat("currenthealth", 10f);
+    health.SetFloat("maxhealth", 15f);
+    attrs.MarkPathDirty("health");
+
+    ITreeAttribute hunger = attrs.GetOrAddTreeAttribute("hunger");
+    hunger.SetFloat("currentsaturation", 900f);
+    hunger.SetFloat("maxsaturation", 1500f);
+    attrs.MarkPathDirty("hunger");
+
+    ITreeAttribute oxygen = attrs.GetOrAddTreeAttribute("oxygen");
+    oxygen.SetFloat("currentoxygen", 24000f);
+    oxygen.SetFloat("maxoxygen", 40000f);
+    attrs.MarkPathDirty("oxygen");
+
+    attrs.SetDouble("temporalStability", 0.75);
+    attrs.MarkPathDirty("temporalStability");
+
+    // PhysicsManager broadcasts dirty WatchedAttributes every 200 ms on a
+    // background task; step server and client together until the lowered stats
+    // and hotbar item arrive (each client step also runs HudStatbar's 20 ms
+    // tick listener to refresh the bars).
+    Assert.IsTrue(
+        client.StepUntil(() => {
+          SyncedTreeAttribute clientAttrs =
+              client.World.Player.Entity.WatchedAttributes;
+          return clientAttrs.GetTreeAttribute("health")?.GetFloat(
+                     "currenthealth") < 12f &&
+                 clientAttrs.GetTreeAttribute("hunger")?.GetFloat(
+                     "currentsaturation") < 1200f &&
+                 clientAttrs.GetTreeAttribute("oxygen")?.GetFloat(
+                     "currentoxygen") < 35000f &&
+                 clientAttrs.GetDouble("temporalStability", 1.0) < 0.9 &&
+                 !client.World.Player.InventoryManager.GetHotbarInventory()[0]
+                      .Empty;
+        }),
+        "Expected updated player stats and hotbar item to sync to the client.");
+
+    HudStatbar statbar = client.FindDialog<HudStatbar>();
+    HudHotbar hotbar = client.FindDialog<HudHotbar>();
+    Assert.IsNotNull(statbar);
+    Assert.IsNotNull(hotbar);
+    Assert.IsTrue(statbar.IsOpened());
+    Assert.IsTrue(hotbar.IsOpened());
+
+    string pngPath = RenderedDialogPath("hud-statbar.png");
+    using RenderedDialog rendered =
+        client.RenderDialogsToPng([hotbar, statbar], pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(700, rendered.Width);
+    Assert.IsGreaterThan(80, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void OpeningWorldMapDialogRendersTerrainAndWaypointToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles =
+        ["rock.json", "snowlayer.json", "snowblock.json", "water.json"];
+    using TestServer server = new(options);
+
+    // Paint distinct terrain features using blocks that do not require Tier 3+
+    // GenBlockLayers (unlike BlockSoil) so the map shows land, elevation,
+    // snow, and water.
+    server.FillBlocks(new Cuboidi(0, 2, 0, 64, 3, 64), "game:rock-granite");
+    server.FillBlocks(new Cuboidi(6, 3, 6, 22, 6, 20), "game:snowblock");
+    server.FillBlocks(new Cuboidi(26, 2, 10, 46, 3, 30), "game:water-still-7");
+
+    // Size the virtual window large enough for the 1200x800 world map dialog,
+    // its left-hand layer tabs, and the right-hand Prospecting panel.
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(16.5, 4.0, 16.5),
+                                WindowWidth = 1700, WindowHeight = 960 });
+
+    client.SyncWithServer(8);
+    client.Api.SendChatMessage("/waypoint addat =24 =3 =20 true red Camp");
+    client.SyncWithServer(5);
+
+    Assert.IsTrue(client.TriggerHotKey("worldmapdialog"));
+    WorldMapManager mapManager =
+        client.Api.ModLoader.GetModSystem<WorldMapManager>();
+    Assert.IsNotNull(mapManager);
+    GuiDialogWorldMap worldMapDlg = mapManager.worldMapDlg;
+    Assert.IsNotNull(worldMapDlg);
+    Assert.IsTrue(worldMapDlg.IsOpened());
+    Assert.AreEqual(EnumDialogType.Dialog, worldMapDlg.DialogType);
+
+    WaypointMapLayer waypointLayer =
+        mapManager.MapLayers.OfType<WaypointMapLayer>().FirstOrDefault();
+    Assert.IsNotNull(waypointLayer);
+
+    // Pump ticks while WorldMapManager's background map-layer thread generates
+    // chunk map images and WaypointMapLayer syncs the new waypoint.
+    Stopwatch sw = Stopwatch.StartNew();
+    while (sw.ElapsedMilliseconds < 5000) {
+      client.SyncWithServer(1, 100);
+      if (waypointLayer.ownWaypoints.Count >= 1 &&
+          sw.ElapsedMilliseconds >= 400) {
+        break;
+      }
+      Thread.Sleep(25);
+    }
+
+    Assert.IsGreaterThanOrEqualTo(
+        1, waypointLayer.ownWaypoints.Count,
+        "Expected the Camp waypoint to sync to the client.\nServer logs:\n" +
+            server.Logger.FormatCapturedLogs() + "\nClient logs:\n" +
+            client.Logger.FormatCapturedLogs());
+
+    string pngPath = RenderedDialogPath("world-map-dialog.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(worldMapDlg, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(1000, rendered.Width);
+    Assert.IsGreaterThan(700, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void RightClickingBarrelOpensAndRendersLiquidAndRecipeDialogToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "barrel.json"];
+    options.AllowedItemFiles = ["limewaterportion.json", "hide.json"];
+    options.OtherAllowedAssetFiles[AssetCategory.recipes] =
+        ["soakedhide-lime.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    Block barrel = server.World.GetBlock(new AssetLocation("game:barrel"));
+    Assert.IsNotNull(barrel);
+    BlockPos barrelPos = new(6, 2, 4);
+    server.World.BlockAccessor.SetBlock(barrel.Id, barrelPos);
+    BlockEntityBarrel serverBarrel = server.World.BlockAccessor.GetBlockEntity(
+        barrelPos) as BlockEntityBarrel;
+    Assert.IsNotNull(serverBarrel);
+
+    // 20 litres of limewater (100 items/litre -> 40% fill) plus a small raw
+    // hide matches soakedhidelime (20 h sealing).
+    serverBarrel.Inventory[1].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:limewaterportion")), 2000);
+    serverBarrel.Inventory[0].Itemstack = new ItemStack(
+        server.World.GetItem(new AssetLocation("game:hide-raw-small")), 1);
+    serverBarrel.Inventory[0].MarkDirty();
+    serverBarrel.Inventory[1].MarkDirty();
+    serverBarrel.MarkDirty(true);
+    Assert.IsNotNull(serverBarrel.CurrentRecipe);
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+    client.SyncWithServer(5);
+    Block clientBarrel = client.World.BlockAccessor.GetBlock(barrelPos);
+    BlockEntityBarrel clientBarrelBe =
+        client.World.BlockAccessor.GetBlockEntity(barrelPos)
+            as BlockEntityBarrel;
+    Assert.IsNotNull(clientBarrelBe);
+    Assert.IsNotNull(clientBarrelBe.CurrentRecipe);
+
+    GuiDialogBarrel openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogBarrel barrelDialog) {
+        openedDialog = barrelDialog;
+      }
+    };
+
+    client.RightClick(
+        new BlockSelection(barrelPos, BlockFacing.WEST, clientBarrel));
+    Assert.IsTrue(client.StepUntil(() => openedDialog != null),
+                  "Expected right-clicking the barrel to open " +
+                      "GuiDialogBarrel.\nServer logs:\n" +
+                      server.Logger.FormatCapturedLogs() + "\nClient logs:\n" +
+                      client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    string pngPath = RenderedDialogPath("barrel-dialog.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(200, rendered.Width);
+    Assert.IsGreaterThan(200, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void CrouchRightClickingClayRendersRecipeSelectorToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = [
+      "rock.json", "snowlayer.json", "clayform.json", "bowl.json", "crock.json",
+      "jug.json"
+    ];
+    options.AllowedItemFiles = [
+      "clay.json", "clayworkitem.json", "waterportion.json", "honeyportion.json"
+    ];
+    options.OtherAllowedAssetFiles[AssetCategory.recipes] =
+        ["bowl.json", "crock.json", "jug.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+    Item clay = server.World.GetItem(new AssetLocation("game:clay-blue"));
+    Assert.IsNotNull(clay);
+    IInventory hotbar =
+        client.ServerPlayer.InventoryManager.GetHotbarInventory();
+    hotbar[0].Itemstack = new ItemStack(clay, 16);
+    hotbar[0].MarkDirty();
+    client.ServerPlayer.InventoryManager.ActiveHotbarSlotNumber = 0;
+
+    client.SyncWithServer(5);
+    BlockPos floorPos = new(5, 1, 4);
+    Block clientGranite = client.World.BlockAccessor.GetBlock(floorPos);
+
+    GuiDialogBlockEntityRecipeSelector openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogBlockEntityRecipeSelector selectorDialog) {
+        openedDialog = selectorDialog;
+      }
+    };
+
+    BlockPos clayFormPos = floorPos.UpCopy();
+    client.RightClick(
+        new BlockSelection(floorPos, BlockFacing.UP, clientGranite),
+        shiftKey: true);
+    // GuiDialogBlockEntityRecipeSelector opens immediately on the client via
+    // local prediction, so wait for both the dialog and the server-side
+    // BlockEntityClayForm creation.
+    Assert.IsTrue(
+        client.StepUntil(() => openedDialog != null &&
+                               server.World.BlockAccessor.GetBlockEntity(
+                                   clayFormPos) is BlockEntityClayForm),
+        "Expected crouch-right-clicking with clay to open " +
+            "GuiDialogBlockEntityRecipeSelector and create " +
+            "BlockEntityClayForm.\nServer logs:\n" +
+            server.Logger.FormatCapturedLogs() + "\nClient logs:\n" +
+            client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    Assert.IsInstanceOfType<BlockEntityClayForm>(
+        client.World.BlockAccessor.GetBlockEntity(clayFormPos));
+    Assert.IsInstanceOfType<BlockEntityClayForm>(
+        server.World.BlockAccessor.GetBlockEntity(clayFormPos));
+
+    string pngPath = RenderedDialogPath("clay-forming-recipe-selector.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(250, rendered.Width);
+    Assert.IsGreaterThan(150, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
+
+    AssertNoErrors(server, client);
+  }
+
+  [TestMethod]
+  public void OpeningSurvivalHandbookRendersSearchAndDetailToPng() {
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.LoadLang = true;
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "chest.json"];
+    options.AllowedItemFiles = ["plank.json", "metalnailsandstrips.json"];
+    options.OtherAllowedAssetFiles[AssetCategory.recipes] = ["chest.json"];
+    using TestServer server = new(options);
+
+    server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+    // The handbook starts at y = 70 and needs more than 728 px height so its
+    // bottom border is not clipped.
+    using TestClient client =
+        new(server,
+            new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                                SpawnPosition = new Vec3d(4.5, 2.0, 4.5),
+                                WindowHeight = 800 });
+
+    GuiDialogSurvivalHandbook openedDialog = null;
+    client.DialogOpened += dialog => {
+      if (dialog is GuiDialogSurvivalHandbook handbook) {
+        openedDialog = handbook;
+      }
+    };
+
+    Assert.IsTrue(client.TriggerHotKey("handbook"));
+    Assert.IsNotNull(openedDialog,
+                     "Expected triggering 'handbook' to open " +
+                         "GuiDialogSurvivalHandbook.\nServer logs:\n" +
+                         server.Logger.FormatCapturedLogs() +
+                         "\nClient logs:\n" +
+                         client.Logger.FormatCapturedLogs());
+    Assert.IsTrue(openedDialog.IsOpened());
+
+    Block chest = client.World.GetBlock(new AssetLocation("game:chest-east"));
+    Assert.IsNotNull(chest);
+    ItemStack chestStack =
+        chest.GetHandBookStacks(client.Api)?.FirstOrDefault() ??
+        new ItemStack(chest);
+    string chestPageCode =
+        GuiHandbookItemStackPage.PageCodeForStack(chestStack);
+
+    // Wait for GuiDialogHandbook's background page-indexing task to populate
+    // the chest page before exercising search and opening the detail view.
+    bool foundPage = false;
+    Stopwatch sw = Stopwatch.StartNew();
+    while (sw.ElapsedMilliseconds < 5000) {
+      client.StepTicks(1, 50);
+      openedDialog.Search("chest");
+      if (openedDialog.OpenDetailPageFor(chestPageCode)) {
+        foundPage = true;
+        break;
+      }
+      Thread.Sleep(10);
+    }
+
+    Assert.IsTrue(foundPage,
+                  $"Expected handbook to index page '{chestPageCode}'.");
+
+    string pngPath = RenderedDialogPath("survival-handbook-dialog.png");
+    using RenderedDialog rendered =
+        client.RenderDialogToPng(openedDialog, pngPath);
+    Assert.IsNotNull(rendered);
+    Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
+    Assert.IsGreaterThan(500, rendered.Width);
+    Assert.IsGreaterThan(500, rendered.Height);
+    AssertTightlyCropped(rendered);
+    Assert.IsGreaterThan(50, rendered.CountDistinctColors());
 
     AssertNoErrors(server, client);
   }
