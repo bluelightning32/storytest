@@ -8,6 +8,8 @@ using Vintagestory.Client.NoObf;
 namespace Delightful.StoryTest.Extensions;
 
 internal static class ClientMainExtensions {
+  private static readonly FieldInfo CsStartupField =
+      GetNonPublicField("csStartup");
   private static readonly FieldInfo ClientThreadsCtsField =
       GetNonPublicField("_clientThreadsCts");
   private static readonly FieldInfo ClientThreadsField =
@@ -22,6 +24,14 @@ internal static class ClientMainExtensions {
   }
 
   extension(ClientMain client) {
+    /// <summary>
+    /// Gets <see cref="ClientMain"/>'s private <c>csStartup</c> system so
+    /// <see cref="TestClient"/> can join atlas-collection threads after asset
+    /// loading completes or fails.
+    /// </summary>
+    public ClientSystemStartup CsStartup =>
+        (ClientSystemStartup)CsStartupField.GetValue(client);
+
     /// <summary>
     /// Gets or sets <see cref="ClientMain"/>'s private
     /// <c>_clientThreadsCts</c> cancellation token source used to stop

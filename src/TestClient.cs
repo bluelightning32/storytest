@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 
 using Delightful.StoryTest.Extensions;
@@ -88,8 +89,8 @@ public class TestClient : IDisposable {
   /// <summary>
   /// Boots a headless <see cref="ClientMain"/> paired with
   /// <paramref name="server"/>, initializing the headless OpenGL context,
-  /// platform, shaders, client engine, allowed client systems, and client mods
-  /// against <paramref name="server"/>'s identification packet.
+  /// platform, shaders, client engine, allowed client systems, client mods,
+  /// server assets, and texture atlases.
   /// </summary>
   /// <param name="server">Active <see cref="TestServer"/> to pair with.</param>
   /// <param name="options">Optional client configuration (defaults to
@@ -119,7 +120,7 @@ public class TestClient : IDisposable {
       ScreenManager screenManager = SimulateClientProgramStart();
       SimulateScreenManagerStartGame(screenManager);
       ConfigureHeadlessClientMain(server.Options, vsPath);
-      LoadClientModsFromServer();
+      LoadAssetsOnlyFromServer();
     } catch {
       Dispose();
       throw;
@@ -369,20 +370,19 @@ public class TestClient : IDisposable {
     }
   }
 
-  // In a live connection, ServerIdentification triggers
-  // ClientSystemStartup.HandleServerIdent() (loading client mods and running
-  // StartPre, Start, and AssetsLoaded) and ServerReady triggers
-  // HandleServerReady() (cataloging sounds, running ModRunPhase.Normal /
-  // StartClientSide, reloading shaders, and sending RequestJoin). Because this
-  // client does not connect a player or send ServerAssets/ServerReady, feed
-  // ServerIdentification directly into HandleServerIdent() and run sound
-  // cataloging and ModRunPhase.Normal directly.
-  private void LoadClientModsFromServer() {
+  // In a live connection, ClientSystemStartup drives asset loading from
+  // ServerIdentification, LevelDataChunk(100%), WorldMetaData, and
+  // ServerAssets, while ServerReady runs sound cataloging and
+  // ModRunPhase.Normal (StartClientSide). Because this client does not connect
+  // a player or receive ServerReady, feed those packets directly into
+  // ClientSystemStartup's real packet handlers so HandleServerAssets_Initial()
+  // loads all three texture atlases, colormaps, and block/item meshes
+  // unmodified.
+  private void LoadAssetsOnlyFromServer() {
     // Runs HandleServerIdent() -> FakeClientSystemModHandler.
-    // OnServerIdentificationReceived() and AfterAssetsLoaded(), marking client
-    // assets ready for block/item/entity shape loading without starting
-    // background threads (those only start once a ServerAssets packet also
-    // arrives).
+    // OnServerIdentificationReceived() and AfterAssetsLoaded(), loading client
+    // mods (StartPre, Start, external assets) and marking client assets ready
+    // for shape loading.
     Client.PacketHandlers[Packet_ServerIdEnum.ServerIdentification](
         _server.Server.CreatePacketIdentification(
             controlServerPrivilege: false));
@@ -393,6 +393,118 @@ public class TestClient : IDisposable {
     // Runs ModSystem.StartClientSide (normally called by HandleServerReady()
     // before SendRequestJoin()).
     _modHandler?.RunModPhase(ModRunPhase.Normal);
+    // ClientSystemStartup.FinishAssetLoadingIfUnfinished() waits for two
+    // independent events before finalizing startup (running
+    // OnBlockTexturesLoaded(), OnLoadedNative(), and setting
+    // BlocksReceivedAndLoaded = true): map loading reaching 100%
+    // (LevelDataChunk with PercentComplete == 100) and ServerAssets finishing
+    // decoding. Because assets-only mode does not stream map chunks, send a
+    // synthetic 100% LevelDataChunk to satisfy the map-loading half so
+    // finishing ServerAssets triggers finalization.
+    Client.PacketHandlers[Packet_ServerIdEnum.LevelDataChunk](
+        new Packet_Server { Id = Packet_ServerIdEnum.LevelDataChunk,
+                            LevelDataChunk = new Packet_ServerLevelProgress {
+                              PercentComplete = 100
+                            } });
+    // Initializes Client.WorldMap light levels, hue/saturation tables, sea
+    // level, and world config before server assets decode.
+    Client.PacketHandlers[Packet_ServerIdEnum.WorldMetaData](
+        _server.Server.WorldMetaDataPacket());
+    // Triggers real ClientSystemStartup.HandleServerAssets() ->
+    // HandleServerAssets_Initial() to decode blocks/items/entities and build
+    // BlockAtlasManager, ItemAtlasManager, EntityAtlasManager, colormaps, and
+    // block/item meshes.
+    Client.PacketHandlers[Packet_ServerIdEnum.ServerAssets](
+        _server.GetServerAssetsServerPacket());
+    WaitForRealAssetLoading();
+    Client.InWorldStopwatch.Stop();
+  }
+
+  // Pumps ClientMain.ExecuteMainThreadTasks (matching
+  // GuiScreenConnectingToServer.RenderToDefaultFramebuffer) until Vintage
+  // Story's real ClientSystemStartup.HandleServerAssets_Initial() pipeline has
+  // finished all three texture atlases and block/item tessellation.
+  private void WaitForRealAssetLoading() {
+    bool loaded = RunMainTasksUntil(
+        60000, () => Client.BlocksReceivedAndLoaded &&
+                     Client.BlockAtlasManager.UnknownTexturePos != null &&
+                     Client.ItemAtlasManager.UnknownTexturePos != null &&
+                     Client.EntityAtlasManager.UnknownTexturePos != null &&
+                     Client.TesselatorManager.itemModelRefsInventory != null &&
+                     Client.GameLaunchTasks.Count == 0 &&
+                     !HasActiveClientStartupPoolTasks());
+    if (loaded) {
+      // HandleServerAssets_Initial() spawns three dedicated atlas-collection
+      // threads, and StartSlowLoadingMusicAndSounds() starts
+      // SystemMusicEngine's background threads (which exit immediately on the
+      // cancelled MusicEngineCts when SystemMusicEngine is excluded). Join
+      // them so no startup OS thread is still unwinding when the constructor
+      // returns.
+      Client.CsStartup.JoinCollectionThreads();
+      Client.MusicEngine?.JoinThreads();
+      return;
+    }
+
+    throw new InvalidOperationException(
+        "TestClient timed out waiting for real ClientSystemStartup asset " +
+        "loading to complete " +
+        $"(BlocksReceivedAndLoaded={Client.BlocksReceivedAndLoaded}, " +
+        $"BlockAtlas={Client.BlockAtlasManager.UnknownTexturePos != null}, " +
+        $"ItemAtlas={Client.ItemAtlasManager.UnknownTexturePos != null}, " +
+        $"EntityAtlas={Client.EntityAtlasManager.UnknownTexturePos != null}, " +
+        $"ItemMeshes={Client.TesselatorManager.itemModelRefsInventory != null}, " +
+        $"GameLaunchTasks={Client.GameLaunchTasks.Count}).\n" +
+        $"Client logs:\n{Logger?.FormatCapturedLogs()}");
+  }
+
+  private static bool HasActiveClientStartupPoolTasks() {
+    foreach (string taskName in TyronThreadPool.Inst.RunningTasks.Values) {
+      if (taskName is
+          "ReloadExternalAssets_Async" or "HandleServerAssets_Step1" or
+          "LoadColorMapsAndCatalogSoundsIfSingleplayer" or
+          "TesselateBlocks_Async" or "TesselateBlocksForInventory_ASync" or
+          "Lang.InitialiseSearch" ||
+          taskName.StartsWith("FinaliseTextureAtlas_StageB_",
+                              StringComparison.Ordinal) ||
+          taskName.StartsWith("FinaliseTextureAtlas_StageC_",
+                              StringComparison.Ordinal)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// <summary>
+  /// Keeps draining <c>ClientMain.ExecuteMainThreadTasks</c> (normally called
+  /// each frame by <c>ClientMain.MainGameLoop</c>) with the headless OpenGL
+  /// context current until <paramref name="cond"/> becomes true or
+  /// <paramref name="timeoutMillis"/> elapses.
+  /// </summary>
+  /// <param name="timeoutMillis">Maximum time to wait in milliseconds.</param>
+  /// <param name="cond">Condition checked between main-thread task drains.
+  /// </param>
+  /// <returns><c>true</c> if <paramref name="cond"/> became true before the
+  /// timeout; otherwise <c>false</c>.</returns>
+  public bool RunMainTasksUntil(int timeoutMillis, Func<bool> cond) {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    ArgumentOutOfRangeException.ThrowIfNegative(timeoutMillis);
+    ArgumentNullException.ThrowIfNull(cond);
+
+    _glContext.MakeCurrent();
+    Stopwatch watch = Stopwatch.StartNew();
+    while (true) {
+      if (cond()) {
+        return true;
+      }
+      if (watch.ElapsedMilliseconds >= timeoutMillis) {
+        return false;
+      }
+      int launchTasksBefore = Client.GameLaunchTasks.Count;
+      Client.ExecuteMainThreadTasks(0f);
+      if (launchTasksBefore == 0 && !cond()) {
+        Thread.Sleep(1);
+      }
+    }
   }
 
   private static bool IsExcludedRenderer(IRenderer renderer,
@@ -458,6 +570,10 @@ public class TestClient : IDisposable {
           // ReducedServerThreads physics inline on the test thread).
           PhysicsCollisionTesterAccessor.CollisionTester = savedCollisionTester;
         }
+        // Join any atlas-collection or music threads that may still be
+        // unwinding if startup failed or timed out mid-asset-load.
+        Client.CsStartup?.JoinCollectionThreads();
+        Client.MusicEngine?.JoinThreads();
       } else if (_platform?.AssetManager != null) {
         // Only reached if TestClient's constructor throws after Stage 1
         // (_platform.LoadAssets()) and before Client is constructed (for
