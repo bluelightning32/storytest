@@ -39,6 +39,12 @@
     <Reference Include="VSEssentials">
       <HintPath>$(VINTAGE_STORY)/Mods/VSEssentials.dll</HintPath>
     </Reference>
+    <Reference Include="cairo-sharp">
+      <HintPath>$(VINTAGE_STORY)/Lib/cairo-sharp.dll</HintPath>
+    </Reference>
+    <Reference Include="SkiaSharp">
+      <HintPath>$(VINTAGE_STORY)/Lib/SkiaSharp.dll</HintPath>
+    </Reference>
     <Reference Include="OpenTK.Core">
       <HintPath>$(VINTAGE_STORY)/Lib/OpenTK.Core.dll</HintPath>
     </Reference>
