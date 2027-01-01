@@ -6,7 +6,7 @@ This document is for StoryTest maintainers fixing bugs or adding new Vintage Sto
 
 ## 1. Architectural Overview
 
-StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance. It replaces only the narrow subsystems incompatible with unit tests and omits unneeded systems and assets for speed.
+StoryTest runs real Vintage Story server code inside a standard .NET test runner without modifying or recompiling Vintage Story's assemblies. Rather than mocking `ICoreServerAPI` or `IWorldAccessor` from scratch, StoryTest boots a genuine `ServerMain` instance. It replaces only the narrow subsystems incompatible with unit tests and omits unneeded systems and assets for speed. StoryTest also provides a headless client (`TestClient`) that runs real `ClientMain`, `ClientPlatformWindows`, and GLSL shaders against a `TestServer` without a visible window or display server.
 
 Four architectural layers cooperate to make an ordinary .NET test host behave like a controlled Vintage Story server:
 

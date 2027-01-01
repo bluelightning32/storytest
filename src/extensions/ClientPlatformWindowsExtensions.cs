@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using OpenTK;
 
@@ -18,6 +19,8 @@ internal static class ClientPlatformWindowsExtensions {
       GetNonPublicField("frameBuffers");
   private static readonly FieldInfo UptimeStopwatchField =
       GetNonPublicField("uptimeStopWatch");
+  private static readonly FieldInfo ScreenQuadField =
+      GetNonPublicField("screenQuad");
   private static readonly MethodInfo SetCurrentMouseCursorMethod =
       typeof(ClientPlatformWindows)
           .GetProperty("CurrentMouseCursor")
@@ -42,6 +45,13 @@ internal static class ClientPlatformWindowsExtensions {
     /// </summary>
     public Stopwatch UptimeStopwatch =>
         (Stopwatch)UptimeStopwatchField.GetValue(platform);
+
+    /// <summary>
+    /// Gets the internal full-screen quad <see cref="MeshRef"/> allocated by
+    /// <c>ClientPlatformWindows.SetupDefaultFrameBuffers()</c> so
+    /// <see cref="TestClient.Dispose"/> can free it cleanly.
+    /// </summary>
+    public MeshRef ScreenQuad => (MeshRef)ScreenQuadField.GetValue(platform);
 
     /// <summary>
     /// Sets <see cref="ClientPlatformWindows"/>'s private <c>logger</c> field
@@ -113,5 +123,22 @@ internal static class ClientPlatformWindowsExtensions {
       platform.UptimeStopwatch.Reset();
       platform.MouseGrabbed = true;
     }
+  }
+
+  /// <summary>
+  /// Creates an uninitialized <see cref="ClientPlatformWindows"/> marked
+  /// <see cref="ClientPlatformAbstract.IsShuttingDown"/> = <c>true</c> for
+  /// <c>ScreenManager.Platform</c> after <see cref="TestClient"/> disposal,
+  /// preventing Vintage Story's <c>VAO</c> (OpenGL Vertex Array Object
+  /// <see cref="MeshRef"/> wrapper) leak-detector finalizer <c>~VAO()</c> from
+  /// crashing on a null <c>ScreenManager.Platform</c> while holding zero
+  /// window, OpenGL, or asset references.
+  /// </summary>
+  internal static ClientPlatformWindows CreateShuttingDownSentinel() {
+    ClientPlatformWindows sentinel =
+        (ClientPlatformWindows)RuntimeHelpers.GetUninitializedObject(
+            typeof(ClientPlatformWindows));
+    sentinel.IsShuttingDown = true;
+    return sentinel;
   }
 }

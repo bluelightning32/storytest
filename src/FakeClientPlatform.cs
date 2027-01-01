@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Delightful.StoryTest.Extensions;
+
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -28,6 +30,19 @@ internal class FakeClientPlatform(ClientPlatformWindows real)
   public override string CurrentAudioDevice {
     get => null;
     set {}
+  }
+
+  /// <summary>
+  /// Simulates <see cref="ClientPlatformWindows.Start()"/> (not declared on
+  /// <see cref="ClientPlatformAbstract"/>) by allocating default framebuffers
+  /// via <see cref="ClientPlatformWindows.SetupDefaultFrameBuffers()"/> without
+  /// subscribing the 13 <c>NativeWindow</c> input/render events or compiling
+  /// <c>ShaderProgramMinimalGui</c>. Call after resetting
+  /// <see cref="ClientSettings"/> so <c>IsNewSettingsFile</c> is <c>false</c>
+  /// and windows wider than 1920 px are not clamped to <c>SSAA = 0.5f</c>.
+  /// </summary>
+  internal void Start() {
+    Real.MutableFrameBuffers = Real.SetupDefaultFrameBuffers();
   }
 
   // XPlatInterface is skipped when ClientPlatformWindows is constructed with
