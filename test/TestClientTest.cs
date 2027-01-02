@@ -523,8 +523,12 @@ public class TestClientTest {
 
     // Crouch right-click picks up the straw dummy into the hotbar and calls
     // Die() on the server entity.
+    // ClientSystemEntities.HandleEntityDespawnPacket defers entity removal onto
+    // MainThreadTasks, so step until the despawn completes on the client.
     client.RightClick(dummySel, shiftKey: true);
-    client.SyncWithServer(3);
+    Assert.IsTrue(client.StepUntil(() => client.World.GetEntityById(
+                                             serverDummy.EntityId) == null),
+                  "Expected straw dummy to despawn on the client.");
     Assert.AreEqual(2, serverInteractCount);
     Assert.AreEqual(serverDummy.EntityId, lastEntityId);
     Assert.AreEqual("uid-dummyuser", lastPlayerUid);
