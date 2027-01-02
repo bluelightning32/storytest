@@ -86,22 +86,23 @@ public static class ServerMainExtensions {
     /// <see cref="WaitOnBuildServerAssetsPacket"/> first.
     /// </summary>
     internal Packet_Server GetServerAssetsServerPacket() {
-      // ServerMain.serverAssetsPacket is private BoxedPacket_ServerAssets
-      // holding an internal Packet_Server packet field.
-      object holder =
+      // ServerMain.serverAssetsPacket is a private byte[] compressed with a
+      // 4-byte framing prefix via Compression.CompressOffset4.
+      object value =
           typeof(ServerMain)
               .GetField("serverAssetsPacket",
                         BindingFlags.Instance | BindingFlags.NonPublic)
               ?.GetValue(server);
-      object packet = holder?.GetType()
-                          .GetField("packet", BindingFlags.Instance |
-                                                  BindingFlags.NonPublic)
-                          ?.GetValue(holder);
-      if (packet is Packet_Server serverPacket) {
+      if (value is byte[] compressed && compressed.Length > 4) {
+        byte[] uncompressed =
+            Compression.Decompress(compressed, 4, compressed.Length - 4);
+        Packet_Server serverPacket = new();
+        Packet_ServerSerializer.DeserializeBuffer(
+            uncompressed, uncompressed.Length, serverPacket);
         return serverPacket;
       }
       throw new InvalidOperationException(
-          "ServerMain.serverAssetsPacket.packet was not populated after " +
+          "ServerMain.serverAssetsPacket was not populated after " +
           "WaitOnBuildServerAssetsPacket().");
     }
 
