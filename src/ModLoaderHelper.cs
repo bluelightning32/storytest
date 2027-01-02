@@ -104,30 +104,7 @@ internal static class ModLoaderHelper {
                                          string testOutputDir,
                                          bool loadCreativeMod,
                                          System.Func<Type, bool> isAllowed) {
-    // Unlike BuiltInModIds (which always lists all three built-in mod IDs to
-    // strip from the test output folder), builtinAssemblies holds only the
-    // built-in assemblies actually being loaded for this test run (omitting
-    // VSCreativeMod unless loadCreativeMod is true).
-    List<Assembly> builtinAssemblies = [
-      typeof(Vintagestory.ServerMods.Core).Assembly,
-      typeof(SurvivalCoreSystem).Assembly
-    ];
-    if (loadCreativeMod) {
-      string creativeDll = Path.Combine(vsPath, "Mods", "VSCreativeMod.dll");
-      builtinAssemblies.Add(Assembly.LoadFrom(creativeDll));
-    }
-
-    List<ModContainer> mods = [];
-    foreach (Assembly modAssembly in builtinAssemblies) {
-      ModInfoAttribute info =
-          modAssembly.GetCustomAttribute<ModInfoAttribute>();
-      ModContainer modContainer = ModContainer.CreateIfSourceTypeIsUnderstood(
-          new FileInfo(modAssembly.Location), logger, true);
-      ModInfo modInfo =
-          modContainer.LoadModInfoFromModInfoAttribute(info, [], out _);
-      modContainer.SetInfo(modInfo);
-      mods.Add(modContainer);
-    }
+    List<ModContainer> mods = LoadBuiltInMods(logger, vsPath, loadCreativeMod);
 
     // Add discovered mods to the list. Only unpack and strip built-in VS mod
     // DLLs for the auto-discovered test output directory itself so external
@@ -184,6 +161,36 @@ internal static class ModLoaderHelper {
       }
       Lang.Load(logger, assetManager, languageCode);
     }
+  }
+
+  private static List<ModContainer>
+  LoadBuiltInMods(ILogger logger, string vsPath, bool loadCreativeMod) {
+    // Unlike BuiltInModIds (which always lists all three built-in mod IDs to
+    // strip from the test output folder), builtinAssemblies holds only the
+    // built-in assemblies actually being loaded for this test run (omitting
+    // VSCreativeMod unless loadCreativeMod is true).
+    List<Assembly> builtinAssemblies = [
+      typeof(Vintagestory.ServerMods.Core).Assembly,
+      typeof(SurvivalCoreSystem).Assembly
+    ];
+    if (loadCreativeMod) {
+      string creativeDll = Path.Combine(vsPath, "Mods", "VSCreativeMod.dll");
+      builtinAssemblies.Add(Assembly.LoadFrom(creativeDll));
+    }
+
+    List<ModContainer> mods = [];
+    foreach (Assembly modAssembly in builtinAssemblies) {
+      ModInfoAttribute info =
+          modAssembly.GetCustomAttribute<ModInfoAttribute>();
+      ModContainer modContainer = ModContainer.CreateIfSourceTypeIsUnderstood(
+          new FileInfo(modAssembly.Location), logger, true);
+      ModInfo modInfo = modContainer.LoadModInfoFromModInfoAttribute(
+          info, [], out ModWorldConfiguration worldConfig);
+      modContainer.SetInfo(modInfo);
+      modContainer.SetWorldConfig(worldConfig);
+      mods.Add(modContainer);
+    }
+    return mods;
   }
 
   private static string NormalizePath(string path) {

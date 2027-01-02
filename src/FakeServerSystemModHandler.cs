@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 
 using Vintagestory.API.Common;
@@ -95,6 +96,8 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
         Loader, EnumAppSide.Server, _server.Api.Logger, _vsPath, testOutputDir,
         _options.LoadCreativeMod, _options.IsModSystemAllowed);
 
+    InitializeNewWorldConfig();
+
     Loader.RunModPhase(ModRunPhase.Pre);
 
     ModLoaderHelper.WrapOriginsAndLoadAssets(
@@ -105,5 +108,29 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
     Loader.RunModPhase(ModRunPhase.Start);
     Loader.RunModPhase(ModRunPhase.AssetsLoaded);
     OnLoadAssetsDone?.Invoke();
+  }
+
+  private void InitializeNewWorldConfig() {
+    if (((ICoreServerAPI)_server.Api)
+            .WorldManager.SaveGame is not SaveGame saveGame ||
+        !saveGame.IsNewWorld) {
+      return;
+    }
+
+    // Check PlayStyle before calling SaveGame.SetNewWorldConfig: it calls
+    // WorldConfig.selectPlayStyle, which throws NullReferenceException if no
+    // loaded mod defines that playstyle.
+    string playStyle = _server.Config.WorldConfig.PlayStyle;
+    if (playStyle != null &&
+        !Loader.Mods.Any(m => m.WorldConfig?.PlayStyles?.Any(
+                             p => p.Code == playStyle) is true)) {
+      throw new InvalidOperationException(
+          $"PlayStyle '{playStyle}' is not defined by any loaded mod. " +
+          (playStyle == "creativebuilding" && !_options.LoadCreativeMod
+               ? "Set ServerOptions.LoadCreativeMod = true or use a " +
+                     "survival PlayStyle such as 'surviveandbuild'."
+               : "Check ServerOptions.ServerArgs.PlayStyle."));
+    }
+    SaveGame.SetNewWorldConfig(saveGame, _server);
   }
 }

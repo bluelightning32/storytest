@@ -19,6 +19,10 @@ public static class ModContainerExtensions {
       typeof(Mod).GetProperty("Info")?.GetSetMethod(nonPublic: true) ??
       throw new MissingMemberException(typeof(Mod).FullName, "Info");
 
+  private static readonly MethodInfo SetWorldConfigMethod =
+      typeof(Mod).GetProperty("WorldConfig")?.GetSetMethod(nonPublic: true) ??
+      throw new MissingMemberException(typeof(Mod).FullName, "WorldConfig");
+
   extension(ModContainer modContainer) {
     /// <summary>
     /// Invokes Vintage Story's private
@@ -40,6 +44,13 @@ public static class ModContainerExtensions {
     /// </summary>
     public void SetInfo(ModInfo info) {
       SetInfoMethod.Invoke(modContainer, [info]);
+    }
+
+    /// <summary>
+    /// Assigns <see cref="Mod.WorldConfig"/> via its non-public setter.
+    /// </summary>
+    public void SetWorldConfig(ModWorldConfiguration worldConfig) {
+      SetWorldConfigMethod.Invoke(modContainer, [worldConfig]);
     }
   }
 }

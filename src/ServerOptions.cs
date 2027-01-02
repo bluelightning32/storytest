@@ -185,8 +185,12 @@ public class ServerOptions {
   /// </summary>
   public bool LoadLang = false;
 
+  // Default to "surviveandbuild" because SaveGame.SetNewWorldConfig requires a
+  // playstyle defined by a loaded mod: VSSurvivalMod defines "surviveandbuild"
+  // on all tiers, whereas "creativebuilding" is defined only by VSCreativeMod
+  // (omitted on Tiers 1-2; enabled by SuperflatWorld).
   public StartServerArgs ServerArgs =
-      new() { PlayStyle = "creativebuilding", WorldType = "superflat",
+      new() { PlayStyle = "surviveandbuild", WorldType = "superflat",
               WorldConfiguration = new JsonObject(new JObject()) };
 
   // Survival standard-terrain worldgen systems and vanilla-block dependent
@@ -283,6 +287,7 @@ public class ServerOptions {
                                     DenySystems = [typeof(ServerSystemUpnp)],
                                     AllowModSystems = [],
                                     DenyModSystems = [] };
+    options.ServerArgs.PlayStyle = "creativebuilding";
     if (!allowByDefault) {
       options.AllowedBlockFiles = [
         // Superflat worldgen and terrain layers.
