@@ -825,7 +825,8 @@ public class TestClientTest {
 
     server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
 
-    Block anvil = server.World.GetBlock(new AssetLocation("game:anvil-copper"));
+    Block anvil = server.World.GetBlock(
+        new AssetLocation("game:anvil-singlehorn-copper"));
     Assert.IsNotNull(anvil);
     BlockPos anvilPos = new(6, 2, 4);
     server.World.BlockAccessor.SetBlock(anvil.Id, anvilPos);
