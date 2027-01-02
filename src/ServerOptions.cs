@@ -154,10 +154,11 @@ public class ServerOptions {
   /// type in this list is removed before <c>ModRunPhase.Pre</c>. If a system
   /// matches both <see cref="AllowModSystems"/> and
   /// <see cref="DenyModSystems"/>, <see cref="AllowModSystems"/> wins. Defaults
-  /// to the standard-terrain survival worldgen systems so
-  /// <c>new ServerOptions()</c> matches Tier 2 (<see cref="EmptyWorld"/>).
+  /// to the standard-terrain survival worldgen systems and vanilla-block
+  /// dependent systems so <c>new ServerOptions()</c> matches Tier 2
+  /// (<see cref="EmptyWorld"/>).
   /// </summary>
-  public List<Type> DenyModSystems = [..StandardWorldGenModSystems];
+  public List<Type> DenyModSystems = [..FilteredAssetIncompatibleModSystems];
 
   /// <summary>
   /// When true, starts Vintage Story's dedicated server background threads for
@@ -188,17 +189,19 @@ public class ServerOptions {
       new() { PlayStyle = "creativebuilding", WorldType = "superflat",
               WorldConfiguration = new JsonObject(new JObject()) };
 
-  // Survival standard-terrain worldgen systems and their command/effect
-  // dependents require unfiltered worldgen/*.json assets and throw startup
-  // exceptions when DisallowByDefault is true (while doing nothing on
-  // superflat worlds).
-  private static readonly Type[] StandardWorldGenModSystems = [
+  // Survival standard-terrain worldgen systems and vanilla-block dependent
+  // systems that throw during StartServerSide when DisallowByDefault is true
+  // (requiring unfiltered worldgen/*.json, snowblock-meltable.json, or
+  // fire.json).
+  private static readonly Type[] FilteredAssetIncompatibleModSystems = [
     typeof(ModStdWorldGen),
     typeof(ModSystemDevastationEffects),
     typeof(GenMaps),
     typeof(GenLightSurvival),
     typeof(WgenCommands),
     typeof(WgenCommandsExt),
+    typeof(ModSystemSnowShoveling),
+    typeof(ModSystemFireFromLightning),
   ];
 
   /// <summary>
@@ -229,7 +232,7 @@ public class ServerOptions {
       DenySystems = [typeof(ServerSystem)],
       DenyModSystems =
           [
-                ..StandardWorldGenModSystems,
+                ..FilteredAssetIncompatibleModSystems,
                 typeof(PathfindingAsync),
                 typeof(LeafBlockDecay),
                 typeof(WorldMapManager),
@@ -237,7 +240,6 @@ public class ServerOptions {
                 typeof(ModSystemEntityOwnership),
                 typeof(WeatherSystemServer),
                 typeof(WeatherSystemCommands),
-                typeof(ModSystemFireFromLightning),
           ]
     };
   }

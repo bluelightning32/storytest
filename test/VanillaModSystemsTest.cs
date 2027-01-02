@@ -155,7 +155,7 @@ public class VanillaModSystemsTest {
     options.AllowedBlockFiles = ["snowlayer.json"];
     using TestServer server = new(options);
 
-    // Check all 8 Tier 2-added runtime/background ModSystems (denied in Tier 1
+    // Check all 7 Tier 2-added runtime/background ModSystems (denied in Tier 1
     // AssetsOnly) plus the three systems historically disabled in early
     // StoryTest versions.
     Type[] expectedModSystems = [
@@ -166,7 +166,6 @@ public class VanillaModSystemsTest {
       typeof(ModSystemEntityOwnership),
       typeof(WeatherSystemServer),
       typeof(WeatherSystemCommands),
-      typeof(ModSystemFireFromLightning),
       typeof(ModSystemItemRendererOptimizer),
       typeof(MechanicalPowerMod),
       typeof(ClothManager),
