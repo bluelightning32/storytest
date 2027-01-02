@@ -82,16 +82,17 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
   }
 
   public override void OnLoadAssets() {
-    Loader = ModLoaderHelper.CreateModLoader(_server.Api, _vsPath,
-                                             _server.progArgs.TraceLog,
-                                             logSkippedSearchPath: true);
+    string testOutputDir = AppDomain.CurrentDomain.BaseDirectory;
+    Loader = ModLoaderHelper.CreateModLoader(
+        _server.Api, _vsPath, testOutputDir, _server.progArgs.TraceLog,
+        logSkippedSearchPath: true);
 
     FieldInfo modLoaderField = _server.Api.GetType().GetField(
         "modLoader", BindingFlags.Instance | BindingFlags.NonPublic);
     modLoaderField.SetValue(_server.Api, Loader);
 
     ModLoaderHelper.LoadAndFilterMods(
-        Loader, EnumAppSide.Server, _server.Api.Logger, _vsPath,
+        Loader, EnumAppSide.Server, _server.Api.Logger, _vsPath, testOutputDir,
         _options.LoadCreativeMod, _options.IsModSystemAllowed);
 
     Loader.RunModPhase(ModRunPhase.Pre);

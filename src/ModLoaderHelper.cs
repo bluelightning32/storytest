@@ -20,16 +20,32 @@ namespace Delightful.StoryTest;
 /// reuse across server and client mod handlers.
 /// </summary>
 internal static class ModLoaderHelper {
+  // Mod IDs of all three built-in Vintage Story mods (VSEssentials,
+  // VSSurvivalMod, VSCreativeMod). Always includes "creative" even when
+  // loadCreativeMod is false, because MSBuild may still copy VSCreativeMod.dll
+  // into the test output folder alongside the mod under test and it must still
+  // be stripped from the project mod's AssemblyFiles.
+  private static readonly HashSet<string> BuiltInModIds =
+      new(StringComparer.OrdinalIgnoreCase) { "game", "survival", "creative" };
+
+  private static readonly StringComparison PathComparison =
+      OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase
+                                  : StringComparison.Ordinal;
+
   /// <summary>
   /// Creates a <see cref="ModLoader"/> pointing
   /// <c>APP_CONTEXT_BASE_DIRECTORY</c> temporarily at <paramref name="vsPath"/>
   /// so <c>ModCompilationContext</c> resolves Vintage Story's DLLs from the
-  /// game install directory. Adds <c>BaseDirectory/..</c> to mod search paths
-  /// only when <c>modinfo.json</c> is present in <c>BaseDirectory</c>.
+  /// game install directory. Adds <paramref name="testOutputDir"/>'s parent to
+  /// mod search paths only when <c>modinfo.json</c> is present in
+  /// <paramref name="testOutputDir"/>.
   /// </summary>
   /// <param name="api">Core API passed to <see cref="ModLoader"/>.</param>
   /// <param name="vsPath">Validated path to the Vintage Story installation
   /// directory.</param>
+  /// <param name="testOutputDir">Test output directory (typically
+  /// <c>AppDomain.CurrentDomain.BaseDirectory</c> before
+  /// <c>APP_CONTEXT_BASE_DIRECTORY</c> is redirected).</param>
   /// <param name="traceLog">Whether to enable <see cref="ModLoader"/> trace
   /// logging.</param>
   /// <param name="logSkippedSearchPath">When <c>true</c> and
@@ -37,25 +53,22 @@ internal static class ModLoaderHelper {
   /// output directory was skipped from mod discovery.</param>
   /// <returns>The initialized <see cref="ModLoader"/>.</returns>
   internal static ModLoader CreateModLoader(ICoreAPI api, string vsPath,
-                                            bool traceLog,
+                                            string testOutputDir, bool traceLog,
                                             bool logSkippedSearchPath) {
-    // AppDomain.CurrentDomain.BaseDirectory points to something like
-    // "source/test/bin/Debug/net10.0". When a mod test project copies its
-    // modinfo.json into the output directory, adding its parent directory lets
-    // ModLoader.LoadModInfos load the project as a mod. Skip adding the parent
-    // directory when no modinfo.json is present (such as in StoryTest's own
-    // self-tests) so ModLoader does not log a spurious missing-modinfo.json
-    // error.
-    bool hasModInfo = File.Exists(
-        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "modinfo.json"));
+    // testOutputDir points to something like "source/test/bin/Debug/net10.0".
+    // When a mod test project copies its modinfo.json into the output
+    // directory, adding its parent directory lets ModLoader.LoadModInfos load
+    // the project as a mod. Skip adding the parent directory when no
+    // modinfo.json is present (such as in StoryTest's own self-tests) so
+    // ModLoader does not log a spurious missing-modinfo.json error.
+    bool hasModInfo = File.Exists(Path.Combine(testOutputDir, "modinfo.json"));
     string[] modSearchPaths =
-        hasModInfo ? [Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")]
-                   : [];
+        hasModInfo ? [Path.Combine(testOutputDir, "..")] : [];
     if (!hasModInfo && logSkippedSearchPath) {
       api.Logger.Notification(
           "No modinfo.json found in {0}; skipping test output directory from " +
               "mod discovery.",
-          AppDomain.CurrentDomain.BaseDirectory);
+          testOutputDir);
     }
 
     // The ModLoader constructor calls ModCompilationContext, which loads VS
@@ -70,13 +83,31 @@ internal static class ModLoaderHelper {
   /// Loads built-in Vintage Story mods (including optional
   /// <c>VSCreativeMod</c>) plus any project mod discovered by
   /// <paramref name="loader"/>—stripping duplicate built-in DLLs copied into
-  /// the test output directory—and removes <see cref="ModSystem"/>s rejected
-  /// by <paramref name="isAllowed"/>.
+  /// <paramref name="testOutputDir"/>—and removes <see cref="ModSystem"/>s
+  /// rejected by <paramref name="isAllowed"/>.
   /// </summary>
+  /// <param name="loader">The <see cref="ModLoader"/> created by
+  /// <see cref="CreateModLoader"/>.</param>
+  /// <param name="side">Application side being initialized.</param>
+  /// <param name="logger">Logger passed to built-in mod containers.</param>
+  /// <param name="vsPath">Validated path to the Vintage Story installation
+  /// directory.</param>
+  /// <param name="testOutputDir">Test output directory (typically
+  /// <c>AppDomain.CurrentDomain.BaseDirectory</c> before
+  /// <c>APP_CONTEXT_BASE_DIRECTORY</c> is redirected).</param>
+  /// <param name="loadCreativeMod">Whether to load <c>VSCreativeMod.dll</c>
+  /// alongside <c>VSEssentials</c> and <c>VSSurvivalMod</c>.</param>
+  /// <param name="isAllowed">Predicate determining which instantiated
+  /// <see cref="ModSystem"/> types remain enabled.</param>
   internal static void LoadAndFilterMods(ModLoader loader, EnumAppSide side,
                                          ILogger logger, string vsPath,
+                                         string testOutputDir,
                                          bool loadCreativeMod,
                                          System.Func<Type, bool> isAllowed) {
+    // Unlike BuiltInModIds (which always lists all three built-in mod IDs to
+    // strip from the test output folder), builtinAssemblies holds only the
+    // built-in assemblies actually being loaded for this test run (omitting
+    // VSCreativeMod unless loadCreativeMod is true).
     List<Assembly> builtinAssemblies = [
       typeof(Vintagestory.ServerMods.Core).Assembly,
       typeof(SurvivalCoreSystem).Assembly
@@ -98,12 +129,26 @@ internal static class ModLoaderHelper {
       mods.Add(modContainer);
     }
 
-    // Add the project's mod to the list, stripping any built-in VS mod DLLs
-    // copied into the test output directory.
+    // Add discovered mods to the list. Only unpack and strip built-in VS mod
+    // DLLs for the auto-discovered test output directory itself so external
+    // code mods keep their own [assembly: ModInfo(...)] DLLs and are unpacked
+    // natively by loader.LoadMods(side, mods).
+    string normalizedTestOutputDir = NormalizePath(testOutputDir);
     List<ModContainer> discoveredMods = loader.LoadModInfos();
     foreach (ModContainer mod in discoveredMods) {
-      mod.Unpack(loader.UnpackPath);
-      mod.AssemblyFiles.RemoveAll(AssemblyHasModInfoAttribute);
+      if (mod.SourceType == EnumModSourceType.Folder &&
+          mod.FolderPath != null &&
+          string.Equals(NormalizePath(mod.FolderPath), normalizedTestOutputDir,
+                        PathComparison)) {
+        // Folder mods are already unzipped on disk; calling Unpack on an
+        // EnumModSourceType.Folder mod skips zip extraction and only scans
+        // FolderPath to populate mod.AssemblyFiles and mod.SourceFiles.
+        // Calling it early lets us strip duplicate built-in VS DLLs now; when
+        // loader.LoadMods calls Unpack later, it sees AssemblyFiles is already
+        // non-empty and returns immediately without re-adding them.
+        mod.Unpack(loader.UnpackPath);
+        mod.AssemblyFiles.RemoveAll(IsBuiltInModAssembly);
+      }
     }
     mods.AddRange(discoveredMods);
 
@@ -141,14 +186,36 @@ internal static class ModLoaderHelper {
     }
   }
 
-  private static bool AssemblyHasModInfoAttribute(string path) {
-    using AssemblyDefinition assemblyDefinition =
-        AssemblyDefinition.ReadAssembly(path);
-    foreach (CustomAttribute attribute in assemblyDefinition.CustomAttributes) {
-      if (attribute.AttributeType.FullName ==
-          typeof(ModInfoAttribute).FullName) {
-        return true;
+  private static string NormalizePath(string path) {
+    return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+  }
+
+  /// <summary>
+  /// Inspects the assembly at <paramref name="path"/> with Mono.Cecil (without
+  /// loading it into the runtime) and reports whether its
+  /// <see cref="ModInfoAttribute"/> declares one of Vintage Story's built-in
+  /// mod IDs (<see cref="BuiltInModIds"/>).
+  /// </summary>
+  /// <param name="path">Path to a <c>.dll</c> file discovered in the test
+  /// output directory.</param>
+  /// <returns><c>true</c> if the assembly is a built-in Vintage Story mod;
+  /// <c>false</c> otherwise (including for native, non-managed DLLs).</returns>
+  private static bool IsBuiltInModAssembly(string path) {
+    try {
+      using AssemblyDefinition assemblyDefinition =
+          AssemblyDefinition.ReadAssembly(path);
+      foreach (CustomAttribute attribute in assemblyDefinition
+                   .CustomAttributes) {
+        if (attribute.AttributeType.FullName ==
+                typeof(ModInfoAttribute).FullName &&
+            attribute.ConstructorArguments.Count >= 2 &&
+            attribute.ConstructorArguments[1].Value is string modId &&
+            BuiltInModIds.Contains(modId)) {
+          return true;
+        }
       }
+    } catch (BadImageFormatException) {
+      return false;
     }
     return false;
   }

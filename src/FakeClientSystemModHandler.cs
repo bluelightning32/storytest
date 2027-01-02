@@ -1,3 +1,5 @@
+using System;
+
 using Delightful.StoryTest.Extensions;
 
 using Vintagestory.API.Common;
@@ -49,13 +51,15 @@ internal class FakeClientSystemModHandler : SystemModHandler {
 #pragma warning restore IDE0290
 
   public override void OnServerIdentificationReceived() {
-    _loader = ModLoaderHelper.CreateModLoader(
-        _client.api, _vsPath, traceLog: false, logSkippedSearchPath: false);
+    string testOutputDir = AppDomain.CurrentDomain.BaseDirectory;
+    _loader = ModLoaderHelper.CreateModLoader(_client.api, _vsPath,
+                                              testOutputDir, traceLog: false,
+                                              logSkippedSearchPath: false);
     _client.api.MutableModLoader = _loader;
     this.Loader = _loader;
 
     ModLoaderHelper.LoadAndFilterMods(
-        _loader, EnumAppSide.Client, _client.Logger, _vsPath,
+        _loader, EnumAppSide.Client, _client.Logger, _vsPath, testOutputDir,
         _serverOptions.LoadCreativeMod,
         systemType =>
             _clientOptions.IsModSystemAllowed(systemType, _serverOptions));

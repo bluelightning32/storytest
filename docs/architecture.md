@@ -212,12 +212,13 @@ Four `ModSystem` dependency groups determine what each tier includes:
 
 ### Engine Invariants Shaping StoryTest's Design
 
-Four non-obvious Vintage Story invariants dictate specific guards in `TestServer` and its fakes:
+Five non-obvious Vintage Story invariants dictate specific guards in `TestServer` and its fakes:
 
 - **Single `OnLoadedNative` invocation**: `ServerSystemBlockSimulation` calls `OnLoadedNative` on every block and item during `OnBeginModsAndConfigReady`. Calling it a second time crashes `CollectibleBehaviorArtPigment` (which nulls a temporary material array on first load). `TestServer` therefore runs its manual fallback only when custom `ServerOptions` exclude `ServerSystemBlockSimulation` (and similarly skips manual `GameCalendar` creation when `ServerSystemCalendar` is active).
 - **Live player tracking for entity physics**: `PhysicsManager` skips physics ticks for any entity with zero tracking players, even when marked `AlwaysActive`. Simulating gravity or item pickup therefore requires an online `ConnectedClient` with initialized player data, a loopback network connection (`MockNetConnection`), and a spawned player entity. That player entity also needs a `"playerUID"` watched attribute so `EntityPlayer` inventory slots resolve; `TestServer.ConnectPlayer` encapsulates this setup.
 - **Empty `"superflat"` worldgen handler**: When Tier 2 (`EmptyWorld()`) excludes standard survival worldgen and `VSCreativeMod`, `ServerEventAPI.TriggerInitWorldGen` logs an error if no handler exists for `"superflat"`. `FakeServerSystemLoadAndSaveGame` pre-creates an empty `"superflat"` handler whenever `createEmptySuperflatHandler` is `true` (`!Options.LoadCreativeMod` — `true` in Tier 2, `false` in Tiers 3–5) so `TriggerInitWorldGen()` does not log a missing-worldgen error in Tier 2 while missing generators still surface as errors in Tiers 3–5.
-- **Conditional mod search path**: Passing `BaseDirectory/..` to `ModLoader` when `BaseDirectory` contains no `modinfo.json` (as in StoryTest's own self-tests) logs a spurious missing-`modinfo.json` error. `FakeServerSystemModHandler` omits that search path and logs a notification instead.
+- **Conditional mod search path**: Passing `BaseDirectory/..` to `ModLoader` when `BaseDirectory` contains no `modinfo.json` (as in StoryTest's own self-tests) logs a spurious missing-`modinfo.json` error. `ModLoaderHelper` omits that search path and logs a notification instead.
+- **Built-in mod DLL deduplication in the test output folder**: MSBuild copies `VSEssentials.dll`, `VSSurvivalMod.dll`, and `VSCreativeMod.dll` into the test output folder alongside the mod under test. Because StoryTest registers those built-in mods directly and `ModContainer.LoadAssembly` fails if a code mod's folder contains multiple DLLs with `ModSystem`s or `[assembly: ModInfo]`, `ModLoaderHelper` strips assemblies carrying the built-in mod IDs (`game`, `survival`, `creative`) from the auto-discovered test output folder—and *only* from that folder, so external code mods whose own DLL carries `[assembly: ModInfo]` are preserved and unpacked natively by `ModLoader.LoadMods`.
 
 ---
 
