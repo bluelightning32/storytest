@@ -27,6 +27,9 @@ public class FakeGameDbConnection : IGameDbConnection {
   private readonly Dictionary<ulong, byte[]> _chunks = [];
   private readonly Dictionary<ulong, byte[]> _mapChunks = [];
   private readonly Dictionary<ulong, byte[]> _mapRegions = [];
+  private readonly Dictionary<ulong, byte[]> _stageChunks = [];
+  private readonly Dictionary<ulong, byte[]> _stageMapChunks = [];
+  private readonly Dictionary<ulong, byte[]> _stageMapRegions = [];
   private readonly Dictionary<string, byte[]> _playerData = [];
   private byte[] _gameData = null;
 
@@ -67,6 +70,9 @@ public class FakeGameDbConnection : IGameDbConnection {
     _chunks.Clear();
     _mapChunks.Clear();
     _mapRegions.Clear();
+    _stageChunks.Clear();
+    _stageMapChunks.Clear();
+    _stageMapRegions.Clear();
     _playerData.Clear();
     GC.SuppressFinalize(this);
   }
@@ -157,6 +163,70 @@ public class FakeGameDbConnection : IGameDbConnection {
     foreach (DbChunk chunk in mapregions) {
       _mapRegions[chunk.Position.ToChunkIndex()] = chunk.Data;
     }
+  }
+
+  public byte[] GetStageChunk(ulong coord) {
+    _stageChunks.TryGetValue(coord, out byte[] value);
+    return value;
+  }
+
+  public byte[] GetStageMapChunk(ulong coord) {
+    _stageMapChunks.TryGetValue(coord, out byte[] value);
+    return value;
+  }
+
+  public byte[] GetStageMapRegion(ulong coord) {
+    _stageMapRegions.TryGetValue(coord, out byte[] value);
+    return value;
+  }
+
+  public void SetStageChunks(IEnumerable<DbChunk> chunks) {
+    foreach (DbChunk chunk in chunks) {
+      _stageChunks[chunk.Position.ToChunkIndex()] = chunk.Data;
+    }
+  }
+
+  public void SetStageMapChunks(IEnumerable<DbChunk> mapchunks) {
+    foreach (DbChunk chunk in mapchunks) {
+      ChunkPos pos = chunk.Position;
+      pos.Y = 0;
+      _stageMapChunks[pos.ToChunkIndex()] = chunk.Data;
+    }
+  }
+
+  public void SetStageMapRegions(IEnumerable<DbChunk> mapregions) {
+    foreach (DbChunk chunk in mapregions) {
+      ChunkPos pos = chunk.Position;
+      pos.Y = 0;
+      _stageMapRegions[pos.ToChunkIndex()] = chunk.Data;
+    }
+  }
+
+  public void MoveStageChunks() {
+    foreach (KeyValuePair<ulong, byte[]> entry in _stageChunks) {
+      _chunks[entry.Key] = entry.Value;
+    }
+    _stageChunks.Clear();
+  }
+
+  public void MoveStageMapChunks() {
+    foreach (KeyValuePair<ulong, byte[]> entry in _stageMapChunks) {
+      _mapChunks[entry.Key] = entry.Value;
+    }
+    _stageMapChunks.Clear();
+  }
+
+  public void MoveStageMapRegions() {
+    foreach (KeyValuePair<ulong, byte[]> entry in _stageMapRegions) {
+      _mapRegions[entry.Key] = entry.Value;
+    }
+    _stageMapRegions.Clear();
+  }
+
+  public void ClearStageData() {
+    _stageChunks.Clear();
+    _stageMapChunks.Clear();
+    _stageMapRegions.Clear();
   }
 
   public void SetPlayerData(string playeruid, byte[] data) {

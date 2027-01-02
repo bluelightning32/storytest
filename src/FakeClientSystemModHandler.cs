@@ -55,7 +55,8 @@ internal class FakeClientSystemModHandler : SystemModHandler {
     this.Loader = _loader;
 
     ModLoaderHelper.LoadAndFilterMods(
-        _loader, _client.Logger, _vsPath, _serverOptions.LoadCreativeMod,
+        _loader, EnumAppSide.Client, _client.Logger, _vsPath,
+        _serverOptions.LoadCreativeMod,
         systemType =>
             _clientOptions.IsModSystemAllowed(systemType, _serverOptions));
     _client.textureSize = _loader.TextureSize;

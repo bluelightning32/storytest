@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 using Vintagestory.API.Common;
 
@@ -71,4 +72,20 @@ internal class FilterOrigin(IAssetOrigin original,
   public void LoadAsset(IAsset asset) => _original.LoadAsset(asset);
 
   public bool TryLoadAsset(IAsset asset) => _original.TryLoadAsset(asset);
+
+  public bool TryResolveAsset(string filePath,
+                              [NotNullWhen(true)] out IAsset asset) {
+    // Delegate first to map the raw path to an AssetLocation.Category; both
+    // FolderOrigin and PathOrigin resolve in memory without filesystem I/O.
+    if (!_original.TryResolveAsset(filePath, out asset)) {
+      return false;
+    }
+    if (_allow.TryGetValue(asset.Location.Category,
+                           out HashSet<string> allow) &&
+        !allow.Contains(asset.Name)) {
+      asset = null;
+      return false;
+    }
+    return true;
+  }
 }

@@ -157,8 +157,8 @@ public class ClientOptions {
   //   chunk render passes (unused in headless GUI/meshing tests).
   // - SystemRenderDecals: decodes textures/decal/ into a GPU atlas and fails
   //   with a 0x0 atlas when AllowedTextureFiles excludes decals.
-  // - SystemVideoRecorder / SystemCinematicCamera: require XPlatInterface
-  //   (null without X11/Wayland) and register EnumRenderStage.Done renderers.
+  // - SystemVideoRecorder: requires XPlatInterface (null without
+  //   X11/Wayland) and registers EnumRenderStage.Done renderers.
   // - SystemCompressChunks: runs EnumRenderStage.Done chunk compaction on
   //   every StepTicks and calls GC.Collect on a 1000 ms tick listener.
   private static readonly Type[] DefaultDeniedClientSystems = [
@@ -168,7 +168,6 @@ public class ClientOptions {
     typeof(SystemRenderTerrain),
     typeof(SystemRenderDecals),
     typeof(SystemVideoRecorder),
-    typeof(SystemCinematicCamera),
     GetClientSystemType("Vintagestory.Client.NoObf.SystemCompressChunks"),
   ];
 

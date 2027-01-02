@@ -45,6 +45,7 @@ internal class ForwardClientPlatform : ClientPlatformAbstract {
 
   public override Size2i ScreenSize => Real.ScreenSize;
   public override Size2i WindowSize => Real.WindowSize;
+  public override Size2i FramebufferSize => Real.FramebufferSize;
   public override ShaderProgramMinimalGui MinimalGuiShader =>
       Real.MinimalGuiShader;
   public override bool IsFocused => Real.IsFocused;
@@ -171,6 +172,8 @@ internal class ForwardClientPlatform : ClientPlatformAbstract {
   public override WindowState GetWindowState() => Real.GetWindowState();
   public override void
   SetWindowState(WindowState value) => Real.SetWindowState(value);
+  public override void ToggleFullscreen(bool on) => Real.ToggleFullscreen(on);
+  public override bool IsFullscreen() => Real.IsFullscreen();
   public override void
   SetWindowAttribute(WindowAttribute attribute,
                      bool value) => Real.SetWindowAttribute(attribute, value);
@@ -220,6 +223,7 @@ internal class ForwardClientPlatform : ClientPlatformAbstract {
   public override void GlEnableDepthTest() => Real.GlEnableDepthTest();
   public override void GlDisableCullFace() => Real.GlDisableCullFace();
   public override void GlEnableCullFace() => Real.GlEnableCullFace();
+  public override void GlClearDepthBuffer() => Real.GlClearDepthBuffer();
   public override void
   GlGenerateTex2DMipmaps() => Real.GlGenerateTex2DMipmaps();
   public override void GLLineWidth(float width) => Real.GLLineWidth(width);

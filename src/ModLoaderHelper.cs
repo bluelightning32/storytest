@@ -73,8 +73,9 @@ internal static class ModLoaderHelper {
   /// the test output directory—and removes <see cref="ModSystem"/>s rejected
   /// by <paramref name="isAllowed"/>.
   /// </summary>
-  internal static void LoadAndFilterMods(ModLoader loader, ILogger logger,
-                                         string vsPath, bool loadCreativeMod,
+  internal static void LoadAndFilterMods(ModLoader loader, EnumAppSide side,
+                                         ILogger logger, string vsPath,
+                                         bool loadCreativeMod,
                                          System.Func<Type, bool> isAllowed) {
     List<Assembly> builtinAssemblies = [
       typeof(Vintagestory.ServerMods.Core).Assembly,
@@ -89,8 +90,8 @@ internal static class ModLoaderHelper {
     foreach (Assembly modAssembly in builtinAssemblies) {
       ModInfoAttribute info =
           modAssembly.GetCustomAttribute<ModInfoAttribute>();
-      ModContainer modContainer =
-          new(new FileInfo(modAssembly.Location), logger, true);
+      ModContainer modContainer = ModContainer.CreateIfSourceTypeIsUnderstood(
+          new FileInfo(modAssembly.Location), logger, true);
       ModInfo modInfo =
           modContainer.LoadModInfoFromModInfoAttribute(info, [], out _);
       modContainer.SetInfo(modInfo);
@@ -106,7 +107,7 @@ internal static class ModLoaderHelper {
     }
     mods.AddRange(discoveredMods);
 
-    loader.LoadMods(mods);
+    loader.LoadMods(side, mods);
 
     loader.EnabledSystems.RemoveAll(system => !isAllowed(system.GetType()));
   }

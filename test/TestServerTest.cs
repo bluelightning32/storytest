@@ -423,7 +423,7 @@ public class TestServerTest {
 
       bool receivedIdent = false;
       bool receivedReady = false;
-      while (netClient.ReadMessage() is NetIncomingMessage msg) {
+      while (netClient.TryReadMessage(out NetIncomingMessage msg)) {
         Packet_Server packet = new();
         Packet_ServerSerializer.DeserializeBuffer(msg.message,
                                                   msg.messageLength, packet);
@@ -443,7 +443,7 @@ public class TestServerTest {
             RequestJoin =
                 new Packet_ClientRequestJoin { Language = Lang.CurrentLocale }
           });
-      netClient.Send(joinBytes);
+      netClient.SendUncompressed(joinBytes);
 
       bool receivedWorldMeta = false;
       bool receivedAssets = false;
@@ -452,7 +452,7 @@ public class TestServerTest {
              sw.ElapsedMilliseconds < 5000) {
         server.StepTicks(1, 50);
         bool drainedAny = false;
-        while (netClient.ReadMessage() is NetIncomingMessage msg) {
+        while (netClient.TryReadMessage(out NetIncomingMessage msg)) {
           drainedAny = true;
           Packet_Server packet = new();
           Packet_ServerSerializer.DeserializeBuffer(msg.message,

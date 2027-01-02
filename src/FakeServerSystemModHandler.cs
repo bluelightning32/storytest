@@ -90,9 +90,9 @@ sealed class FakeServerSystemModHandler : ServerSystemModHandler {
         "modLoader", BindingFlags.Instance | BindingFlags.NonPublic);
     modLoaderField.SetValue(_server.Api, Loader);
 
-    ModLoaderHelper.LoadAndFilterMods(Loader, _server.Api.Logger, _vsPath,
-                                      _options.LoadCreativeMod,
-                                      _options.IsModSystemAllowed);
+    ModLoaderHelper.LoadAndFilterMods(
+        Loader, EnumAppSide.Server, _server.Api.Logger, _vsPath,
+        _options.LoadCreativeMod, _options.IsModSystemAllowed);
 
     Loader.RunModPhase(ModRunPhase.Pre);
 

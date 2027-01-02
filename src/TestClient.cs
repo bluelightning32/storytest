@@ -326,7 +326,7 @@ public class TestClient : IDisposable {
                                            MockNetConnection connection) {
     // Stop and join all 8 background ClientThread OS threads spawned inline by
     // ClientMain.Start() (all 8 are idle no-ops before connect/world load;
-    // TcpNetClient.ReadMessage() returns null while unconnected).
+    // TcpNetClient.TryReadMessage() returns false while unconnected).
     Client.ClientThreadsCts.Cancel();
     foreach (Thread thread in Client.ClientThreads) {
       if (thread.IsAlive) {
@@ -364,7 +364,6 @@ public class TestClient : IDisposable {
     ClientSystem[] originalSystems = Systems;
     List<ClientSystem> newSystems = [];
     HashSet<object> excludedTargets = new(ReferenceEqualityComparer.Instance);
-    bool excludeOit = false;
     for (int i = 0; i < originalSystems.Length; ++i) {
       MaybeReplaceClientSystem(serverOptions, vsPath, ref originalSystems[i]);
       ClientSystem system = originalSystems[i];
@@ -397,8 +396,6 @@ public class TestClient : IDisposable {
           Client.eventManager.CurrentTrackSupplier = null;
         } else if (system is SystemRenderDecals) {
           Client.decalSystem = null;
-        } else if (system is SystemRenderOITLayers) {
-          excludeOit = true;
         }
         system.Dispose(Client);
       }
@@ -409,7 +406,7 @@ public class TestClient : IDisposable {
     foreach (List<RenderHandler> stageRenderers in Client.eventManager
                  .renderersByStage) {
       stageRenderers.RemoveAll(
-          rh => IsExcludedRenderer(rh.Renderer, excludedTargets, excludeOit));
+          rh => IsExcludedRenderer(rh.Renderer, excludedTargets));
     }
 
     InstallHeadlessStartupHandlers();
@@ -1477,21 +1474,15 @@ public class TestClient : IDisposable {
   }
 
   private static bool IsExcludedRenderer(IRenderer renderer,
-                                         HashSet<object> excludedTargets,
-                                         bool excludeOit) {
+                                         HashSet<object> excludedTargets) {
     if (renderer == null) {
       return false;
     }
     if (excludedTargets.Contains(renderer)) {
       return true;
     }
-    if (renderer is DummyRenderer dummy && dummy.action?.Target != null &&
-        excludedTargets.Contains(dummy.action.Target)) {
-      return true;
-    }
-    return excludeOit &&
-           renderer is SystemRenderOITLayers.BeforeOIT or
-               SystemRenderOITLayers.AfterOIT;
+    return renderer is DummyRenderer dummy && dummy.action?.Target != null &&
+           excludedTargets.Contains(dummy.action.Target);
   }
 
   /// <summary>

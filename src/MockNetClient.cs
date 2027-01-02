@@ -44,12 +44,11 @@ internal class MockNetClient : NetClient {
     });
   }
 
-  public override NetIncomingMessage ReadMessage() {
-    return _incoming.TryDequeue(out NetIncomingMessage message) ? message
-                                                                : null;
+  public override bool TryReadMessage(out NetIncomingMessage message) {
+    return _incoming.TryDequeue(out message);
   }
 
-  public override void Send(byte[] data) {
+  public override void SendUncompressed(byte[] data) {
     if (data == null || data.Length == 0) {
       return;
     }

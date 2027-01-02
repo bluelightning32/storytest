@@ -41,7 +41,6 @@ public class TestClientTest {
       Assert.IsFalse(client.Systems.Any(s => s is SystemRenderTerrain));
       Assert.IsFalse(client.Systems.Any(s => s is SystemRenderDecals));
       Assert.IsFalse(client.Systems.Any(s => s is SystemVideoRecorder));
-      Assert.IsFalse(client.Systems.Any(s => s is SystemCinematicCamera));
 
       Assert.IsEmpty(server.Logger.Errors,
                      "Unexpected server errors:\n" +

@@ -22,7 +22,7 @@ namespace Delightful.StoryTest;
 internal class MockNetServer : NetServer {
   private readonly ConcurrentQueue<NetIncomingMessage> _incoming = new();
 
-  public override string LocalEndpoint => "mock://loopback";
+  public override string ListenIp => "mock://loopback";
 
   public override void SetIpAndPort(string ip, int port) {}
 
@@ -32,9 +32,8 @@ internal class MockNetServer : NetServer {
     _incoming.Enqueue(message);
   }
 
-  public override NetIncomingMessage ReadMessage() {
-    return _incoming.TryDequeue(out NetIncomingMessage message) ? message
-                                                                : null;
+  public override bool TryReadMessage(out NetIncomingMessage message) {
+    return _incoming.TryDequeue(out message);
   }
 
   public override void Dispose() { _incoming.Clear(); }
