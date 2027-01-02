@@ -400,7 +400,7 @@ public class TestServerTest {
     options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
     using TestServer server = new(options);
 
-    Assert.IsTrue(server.CanConnectPlayers());
+    Assert.IsTrue(server.SupportsConnectedClient());
 
     Packet_Server ident =
         server.Server.CreatePacketIdentification(controlServerPrivilege: false);

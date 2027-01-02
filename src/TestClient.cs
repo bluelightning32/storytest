@@ -132,8 +132,9 @@ public class TestClient : IDisposable {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
         Options.MaxTextureAtlasSize);
 
-    bool connectPlayer = Options.ConnectPlayer ?? server.CanConnectPlayers();
-    if (connectPlayer && !server.CanConnectPlayers()) {
+    bool connectPlayer =
+        Options.ConnectPlayer ?? server.SupportsConnectedClient();
+    if (connectPlayer && !server.SupportsConnectedClient()) {
       throw new InvalidOperationException(
           "Cannot connect a player when ClientOptions.ConnectPlayer is true " +
           "against a server without ServerSystemSupplyChunks and " +

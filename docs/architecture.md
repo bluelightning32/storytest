@@ -114,7 +114,7 @@ Each fake class documents its full specification in XML doc comments so details 
 | [FakeServerSystemLoadAndSaveGame](../src/FakeServerSystemLoadAndSaveGame.cs) | `ServerSystemLoadAndSaveGame` (`internal`) | Required in Tiers 1–5 | Delegation wrapping |
 | [FakeGameDbConnection](../src/FakeGameDbConnection.cs) | `SQLiteDbConnectionv2` (`IGameDbConnection`) | Required in Tiers 1–5 (via `FakeServerSystemLoadAndSaveGame`) | Interface implementation |
 | [FilterOrigin](../src/FilterOrigin.cs) | `IAssetOrigin` (vanilla `CustomModOrigins`) | Required in Tiers 1–3 (filters vanilla assets); pass-through in Tiers 4–5 (`DisallowByDefault = false`) | Interface decoration |
-| [NoOpServerSystem](../src/NoOpServerSystem.cs) | Disallowed `ServerSystem` slots in `Systems` and `ChunkServerThread.serversystems` | Required in Tiers 1–5 (replaces denied systems: 21 in Tier 1; `ServerSystemUpnp` in Tiers 2–5) | Initialization-loop replacement |
+| [NoOpServerSystem](../src/NoOpServerSystem.cs) | Disallowed `ServerSystem` slots in `Systems` and `ChunkServerThread.serversystems` | Required in Tiers 1–5 (replaces denied systems: 20 in Tier 1; `ServerSystemUpnp` in Tiers 2–5) | Initialization-loop replacement |
 | [MockNetConnection](../src/MockNetConnection.cs) | `TcpNetConnection` / `DummyNetConnection` | Optional in Tiers 2–5 (default loopback connection for `ConnectPlayer`; dispatches non-ping packets to `PacketReceived` and ping packets to `PingPacketReceived`, which defaults to auto-reply and can be set to `null`) | Direct subclassing |
 | [MockNetServer](../src/MockNetServer.cs) | `TcpNetServer` / `DummyTcpNetServer` | Optional in Tiers 2–5 (installed on `MainSockets[0]` to receive `MockNetConnection.SendToServer` packets) | Direct subclassing |
 | [NoopUdpNetServer](../src/NoopUdpNetServer.cs) | `UdpNetServer` / `DummyUdpNetServer` | Optional in Tiers 2–5 (installed on `UdpSockets[0..1]` so `ServerUdpNetwork.OnPlayerDisconnect` succeeds without real UDP sockets) | Direct subclassing |
@@ -150,7 +150,7 @@ A **cold launch** is the first `TestServer` in a fresh .NET process, paying one-
 
 | Preset | Cold First Launch | Warm Launch Avg (Range) | Warm Teardown | Core `ServerSystem`s (+ Async) | Background Threads | Active Vanilla `ModSystem`s |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ServerOptions.AssetsOnly()` (Tier 1) | ~740 ms | **~90 ms** (66–130 ms) | ~42 ms | 12 (+ 0 async) | 0 | 91 (`VSEssentials` 23, `VSSurvivalMod` 68) |
+| `ServerOptions.AssetsOnly()` (Tier 1) | ~740 ms | **~90 ms** (66–130 ms) | ~42 ms | 13 (+ 0 async) | 0 | 91 (`VSEssentials` 23, `VSSurvivalMod` 68) |
 | `ServerOptions.EmptyWorld()` (Tier 2) | ~920 ms | **~160 ms** (98–230 ms) | ~36 ms | 32 (+ 2 async = 34) | 7 | 99 (`VSEssentials` 28, `VSSurvivalMod` 71) |
 | `ServerOptions.SuperflatWorld(false)` (Tier 3) | ~2.0 s | **~670 ms** (563–917 ms) | ~10 ms | 32 (+ 2 async = 34) | 7 | 125 (`VSEssentials` 45, `VSSurvivalMod` 76, `VSCreativeMod` 4) |
 | `ServerOptions.SuperflatWorld(true)` (Tier 4) | ~12.0 s | **~6.1 s** (5.9–6.5 s) | ~40 ms | 32 (+ 2 async = 34) | 7 | 125 (`VSEssentials` 45, `VSSurvivalMod` 76, `VSCreativeMod` 4) |
@@ -164,7 +164,7 @@ A **cold launch** is the first `TestServer` in a fresh .NET process, paying one-
 
 `ServerMain.Launch()` instantiates 33 core `ServerSystem`s in fixed order. StoryTest enables all 32 safe core systems by default—excluding only `ServerSystemUpnp`, which performs Universal Plug and Play (UPnP) router port forwarding.
 
-Tier 2 (`EmptyWorld`) excludes survival terrain worldgen and `VSCreativeMod`. Its extra startup time over Tier 1 (`AssetsOnly`, see Section 6) comes mainly from the 20 additional core `ServerSystem`s and 8 extra runtime `ModSystem`s (such as `WeatherSystemServer` and `PathfindingAsync`).
+Tier 2 (`EmptyWorld`) excludes survival terrain worldgen and `VSCreativeMod`. Its extra startup time over Tier 1 (`AssetsOnly`, see Section 6) comes mainly from the 19 additional core `ServerSystem`s and 8 extra runtime `ModSystem`s (such as `WeatherSystemServer` and `PathfindingAsync`).
 
 Two internal dependencies constrain which core systems can run together:
 
@@ -179,17 +179,17 @@ The 33 core `ServerSystem`s fall into four groups across tiers:
 - **Denied by default (1 system — `public`)**:
   - **Role in StoryTest**: Performs UPnP router port forwarding; excluded in all tiers.
   - **Systems**: `ServerSystemUpnp`.
-- **Native — Tier 1 (`AssetsOnly`) + Tiers 2–5 (8 systems — mixed `public` and `internal`)**:
-  - **Role in StoryTest**: Zero extra threads when `ServerBlockTicks` is stripped in Tier 1. `ServerSystemCalendar` and `ServerSystemBlockSimulation` initialize `GameWorldCalendar`, run `OnLoadedNative`, and resolve real drops, smelting, nutrition, and transition stacks.
-  - **Systems**: `ServerSystemCalendar`, `ServerSystemCommands`, `ServerSystemBlockSimulation`, `ServerSystemRemapperAssistant`, `ServerSystemBlockIdRemapper`, `ServerSystemItemIdRemapper`, `ServerSystemEntityCodeRemapper`, `ServerSystemMonitor`.
-- **Native — Tiers 2–5 (`EmptyWorld`, `SuperflatWorld(false)`, `SuperflatWorld(true)`, `StandardWorld(seed)`, and `new ServerOptions()`) (20 systems — mixed `public` and `internal`)**:
-  - **Role in StoryTest**: Provide chat commands, inventories, `PhysicsManager` entity physics, chunk compression/unloading, and optional relighting. Two `ServerSystemAsync` entries (`ai-pathfinding`, `CheckLeafDecay`) append at runtime via `AddServerThread`, bringing runtime `Server.Systems.Length` to 34 (33 without relight).
-  - **Systems**: `ServerSystemClientAwareness`, `ServerSystemNotifyPing`, `ServerSystemKickAfkPlayers`, `PlayerAntiAbuseMonitor`, `ServerySystemPlayerGroups`, `ServerSystemEntitySimulation`, `CmdPlayer`, `ServerSystemInventory`, `ServerSystemAutoSaveGame`, `ServerSystemCompressChunks`, `ServerSystemSupplyChunks`, `ServerSystemSupplyChunkCommands`, `ServerSystemRelight`, `ServerSystemSendChunks`, `ServerSystemUnloadChunks`, `ServerSystemMacros`, `ServerSystemEntitySpawner`, `ServerSystemWorldAmbient`, `ServerUdpNetwork`, `ServerSystemBlockLogger`.
+- **Native — Tier 1 (`AssetsOnly`) + Tiers 2–5 (9 systems — mixed `public` and `internal`)**:
+  - **Role in StoryTest**: Zero extra threads when `ServerBlockTicks` is stripped in Tier 1. `ServerSystemCalendar` and `ServerSystemBlockSimulation` initialize `GameWorldCalendar`, run `OnLoadedNative`, and resolve real drops, smelting, nutrition, and transition stacks. `ServerSystemInventory` creates the default player inventories (`character`, `hotbar`, `backpack`, etc.) on join so `ConnectPlayer` and `WearableStats` work cleanly with zero threads.
+  - **Systems**: `ServerSystemCalendar`, `ServerSystemCommands`, `ServerSystemInventory`, `ServerSystemBlockSimulation`, `ServerSystemRemapperAssistant`, `ServerSystemBlockIdRemapper`, `ServerSystemItemIdRemapper`, `ServerSystemEntityCodeRemapper`, `ServerSystemMonitor`.
+- **Native — Tiers 2–5 (`EmptyWorld`, `SuperflatWorld(false)`, `SuperflatWorld(true)`, `StandardWorld(seed)`, and `new ServerOptions()`) (19 systems — mixed `public` and `internal`)**:
+  - **Role in StoryTest**: Provide chat commands, `PhysicsManager` entity physics, chunk compression/unloading, and optional relighting. Two `ServerSystemAsync` entries (`ai-pathfinding`, `CheckLeafDecay`) append at runtime via `AddServerThread`, bringing runtime `Server.Systems.Length` to 34 (33 without relight).
+  - **Systems**: `ServerSystemClientAwareness`, `ServerSystemNotifyPing`, `ServerSystemKickAfkPlayers`, `PlayerAntiAbuseMonitor`, `ServerySystemPlayerGroups`, `ServerSystemEntitySimulation`, `CmdPlayer`, `ServerSystemAutoSaveGame`, `ServerSystemCompressChunks`, `ServerSystemSupplyChunks`, `ServerSystemSupplyChunkCommands`, `ServerSystemRelight`, `ServerSystemSendChunks`, `ServerSystemUnloadChunks`, `ServerSystemMacros`, `ServerSystemEntitySpawner`, `ServerSystemWorldAmbient`, `ServerUdpNetwork`, `ServerSystemBlockLogger`.
 
 Because 9 native core systems are `internal` in `VintagestoryLib`, the `ServerOptions` factory methods configure `AllowSystems` and `DenySystems` differently by tier:
 
 - `new ServerOptions()`, `ServerOptions.EmptyWorld()`, `ServerOptions.SuperflatWorld(false)`, `ServerOptions.SuperflatWorld(true)`, and `ServerOptions.StandardWorld(seed)` leave `AllowSystems` empty and set `DenySystems = [typeof(ServerSystemUpnp)]`. All 32 safe core systems (including internal ones) start by default, while callers can still exclude public systems (such as `ServerSystemRelight`) via `DenySystems`.
-- `ServerOptions.AssetsOnly()` flips to an explicit allowlist with `DenySystems = [typeof(ServerSystem)]` and only Tier 1's 12 core systems in `AllowSystems`. Internal systems like `ServerSystemCalendar` and `ServerSystemCommands` are resolved by name via reflection.
+- `ServerOptions.AssetsOnly()` flips to an explicit allowlist with `DenySystems = [typeof(ServerSystem)]` and only Tier 1's 13 core systems in `AllowSystems`. Internal systems like `ServerSystemCalendar`, `ServerSystemCommands`, and `ServerSystemInventory` are resolved by name via reflection.
 
 ### Built-In `ModSystem` Dependency Graph (`VSEssentials`, `VSSurvivalMod`, `VSCreativeMod`)
 

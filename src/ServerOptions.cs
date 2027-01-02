@@ -200,8 +200,10 @@ public class ServerOptions {
   ];
 
   /// <summary>
-  /// Tier 1 preset for fast asset, recipe, and mod-loading tests that do not
-  /// need chunks, worldgen, or background server threads.
+  /// Tier 1 preset for fast asset, recipe, and mod-loading tests (including
+  /// <see cref="TestServer.ConnectPlayer(string, string,
+  /// Vintagestory.API.MathTools.Vec3d)"/> and default player inventories) that
+  /// do not need chunks, worldgen, or background server threads.
   /// </summary>
   public static ServerOptions AssetsOnly() {
     return new ServerOptions {
@@ -218,6 +220,7 @@ public class ServerOptions {
             typeof(FakeServerSystemLoadAndSaveGame),
             GetServerSystemType("Vintagestory.Server.ServerSystemCalendar"),
             GetServerSystemType("Vintagestory.Server.ServerSystemCommands"),
+            GetServerSystemType("Vintagestory.Server.ServerSystemInventory"),
             typeof(ServerSystemBlockSimulation),
             typeof(ServerSystemRemapperAssistant),
             typeof(ServerSystemBlockIdRemapper),
