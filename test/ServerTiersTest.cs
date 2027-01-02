@@ -121,7 +121,7 @@ public class ServerTiersTest {
     Assert.IsEmpty(server.Logger.Warnings,
                    "StandardWorld logged warnings:\n" +
                        string.Join("\n", server.Logger.Warnings));
-    Assert.AreEqual(seed, server.Server.Seed);
+    Assert.AreEqual(seed, server.Server.SeedWorldgen);
     Assert.AreEqual("standard", server.Api.WorldManager.SaveGame.WorldType);
     Assert.IsGreaterThan(0, server.World.SeaLevel);
 
