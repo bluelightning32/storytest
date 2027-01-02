@@ -224,6 +224,11 @@ public class TestClient : IDisposable {
     settings.LoadDefaultValues();
     settings.OtherDirty = false;
 
+    // ClientPlatformWindows normally populates DPI scales from the OS monitor;
+    // headless startup skips that probe, and leaving them at 0 causes
+    // divide-by-zero in GUI scaling and map layout.
+    RuntimeEnv.DPIHScale = 1f;
+    RuntimeEnv.DPIVScale = 1f;
     ClientSettings.GUIScale = Options.GuiScale;
     RuntimeEnv.GUIScale = Options.GuiScale;
     // Short-circuit ClientMain.PlaySoundAt so ActiveSounds does not accumulate
@@ -1583,7 +1588,10 @@ public class TestClient : IDisposable {
       if (_initializedClientSettings) {
         ClientSettings.Inst.ClearWatchers();
       }
+      RuntimeEnv.DPIHScale = 1f;
+      RuntimeEnv.DPIVScale = 1f;
       RuntimeEnv.GUIScale = 1f;
+      RuntimeEnv.RetroMode = false;
       RuntimeEnv.MainThreadId = 0;
       ScreenManager.Platform = ShuttingDownPlatformSentinel;
       ScreenManager.hotkeyManager = null;
