@@ -114,6 +114,10 @@ public class MockNetConnection : NetConnection {
 
   public override IPEndPoint RemoteEndPoint() => _endPoint;
 
+  // Unlike SendPreparedPacket, Send receives unframed payloads without a 4-byte
+  // header prefix (used by ServerMain.SendPacket(ConnectedClient, byte[]) for
+  // IServerNetworkAPI byte[] overloads, which may compress with ZSTD above 5120
+  // bytes).
   public override EnumSendResult Send(byte[] data, bool compressed = false) {
     if (data == null || data.Length == 0 ||
         (RawPacketReceived == null && PacketReceived == null &&
@@ -150,13 +154,39 @@ public class MockNetConnection : NetConnection {
                                                  out bool compressed) {
     box.LengthSent = box.Length;
     compressed = false;
-    return box.buffer == null ? [] : box.buffer[..box.Length];
+    if (box.buffer == null || box.Length == 0) {
+      return [];
+    }
+    // Reserve 4 leading bytes to match TcpNetConnection's buffer layout, since
+    // callers like ServerMain.SendServerAssets and UpdateServerQueryAnswer pass
+    // pre-built 4-byte-prefixed buffers straight into SendPreparedPacket
+    // without calling PreparePacketForSending. Leaving bytes 0..3 as 0 is safe:
+    // even TcpNetConnection leaves that slot blank until SendPreparedBytes
+    // writes the TCP length/compressed header into it, and MockNetConnection
+    // delivers discrete byte[] buffers in memory with compressed passed
+    // explicitly, so the header is never needed.
+    byte[] packet = new byte[box.Length + 4];
+    Buffer.BlockCopy(box.buffer, 0, packet, 4, box.Length);
+    return packet;
   }
 
   public override EnumSendResult SendPreparedPacket(byte[] packet,
                                                     bool compressed,
                                                     ILogger logger) {
-    return Send(packet, compressed);
+    if (packet == null || packet.Length <= 4) {
+      return EnumSendResult.Ok;
+    }
+    // Skip bytes 0..3, the reserved TCP framing header written by
+    // NetIncomingMessage.WriteHeaderUnsafe: a big-endian uint32 where bit 31
+    // (0x80000000) is the isCompressed flag and bits 0..30 (0x7FFFFFFF) are the
+    // payload length in bytes (left 0 by PreparePacketForSending and
+    // CompressOffset4, or populated by UpdateServerQueryAnswer). Those bytes
+    // can be ignored here because packet.Length - 4 and the compressed argument
+    // already supply both fields.
+    byte[] payload = compressed
+                         ? Compression.Decompress(packet, 4, packet.Length - 4)
+                         : packet[4..];
+    return Send(payload, compressed: false);
   }
 
   public override bool EqualsConnection(NetConnection connection) {
