@@ -110,6 +110,8 @@ internal static class ClientPlatformWindowsExtensions {
       platform.MutableLogger = logger;
       platform.WindowSize.Width = windowSize.Width;
       platform.WindowSize.Height = windowSize.Height;
+      platform.FramebufferSize.Width = windowSize.Width;
+      platform.FramebufferSize.Height = windowSize.Height;
       platform.ScreenSize.Width = windowSize.Width;
       platform.ScreenSize.Height = windowSize.Height;
       // Initialize frameBuffers to an empty list before
