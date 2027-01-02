@@ -1,3 +1,6 @@
+using Newtonsoft.Json.Linq;
+
+using Vintagestory.API.Datastructures;
 using Vintagestory.Server;
 
 namespace Delightful.StoryTest;
@@ -25,6 +28,8 @@ public class FakeServerSystemLoadConfig(ServerMain server)
 
   public override void OnBeginConfiguration() {
     GenerateConfig(_server);
+    _server.Config.WorldConfig.WorldConfiguration ??=
+        new JsonObject(new JObject());
     if (_server.Config.Roles == null || _server.Config.Roles.Count == 0) {
       _server.Config.InitializeRoles();
     }

@@ -9,15 +9,17 @@ public static class GameDatabaseExtensions {
   extension(GameDatabase db) {
     public IGameDbConnection Conn {
       get {
-        FieldInfo fieldInfo = typeof(GameDatabase)
-                                  .GetField("conn", BindingFlags.Instance |
-                                                        BindingFlags.NonPublic);
+        FieldInfo fieldInfo =
+            typeof(GameDatabase)
+                .GetField("connection",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
         return (IGameDbConnection)fieldInfo.GetValue(db);
       }
       set {
-        FieldInfo fieldInfo = typeof(GameDatabase)
-                                  .GetField("conn", BindingFlags.Instance |
-                                                        BindingFlags.NonPublic);
+        FieldInfo fieldInfo =
+            typeof(GameDatabase)
+                .GetField("connection",
+                          BindingFlags.Instance | BindingFlags.NonPublic);
         fieldInfo.SetValue(db, value);
       }
     }

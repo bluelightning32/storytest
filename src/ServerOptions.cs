@@ -11,6 +11,7 @@ using Newtonsoft.Json.Linq;
 
 using Vintagestory;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.Common;
 using Vintagestory.Essentials;
 using Vintagestory.GameContent;
@@ -184,7 +185,8 @@ public class ServerOptions {
   public bool LoadLang = false;
 
   public StartServerArgs ServerArgs =
-      new() { PlayStyle = "creativebuilding", WorldType = "superflat" };
+      new() { PlayStyle = "creativebuilding", WorldType = "superflat",
+              WorldConfiguration = new JsonObject(new JObject()) };
 
   // Survival standard-terrain worldgen systems and their command/effect
   // dependents require unfiltered worldgen/*.json assets and throw startup
@@ -326,7 +328,8 @@ public class ServerOptions {
     options.ServerArgs = new StartServerArgs {
       PlayStyle = "surviveandbuild",
       PlayStyleLangCode = "preset-surviveandbuild", WorldType = "standard",
-      Seed = seed.ToString(CultureInfo.InvariantCulture)
+      Seed = seed.ToString(CultureInfo.InvariantCulture),
+      WorldConfiguration = new JsonObject(new JObject())
     };
     return options;
   }
