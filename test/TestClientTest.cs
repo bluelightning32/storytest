@@ -1046,7 +1046,8 @@ public class TestClientTest {
   [TestMethod]
   public void RightClickingBarrelOpensAndRendersLiquidAndRecipeDialogToPng() {
     ServerOptions options = ServerOptions.EmptyWorld();
-    options.AllowedBlockFiles = ["rock.json", "snowlayer.json", "barrel.json"];
+    options.AllowedBlockFiles =
+        ["rock.json", "snowlayer.json", "barrel.json", "linen.json"];
     options.AllowedItemFiles = ["limewaterportion.json", "hide.json"];
     options.OtherAllowedAssetFiles[AssetCategory.recipes] =
         ["soakedhide-lime.json"];
