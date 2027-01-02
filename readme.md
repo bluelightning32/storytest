@@ -23,7 +23,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 
 ### Supported Vintage Story Versions
 
-StoryTest 1.1.0 targets .NET 10 (`net10.0`) and is tested on:
+StoryTest 1.1.x targets .NET 10 (`net10.0`) and is tested on:
 
 - **Linux** with Vintage Story **1.23.0-rc.1**
 - **Windows** with Vintage Story **1.23.0-rc.1**

@@ -86,5 +86,22 @@
     <ProjectReference Include="../src/storytest.csproj">
       <Targets>Build</Targets>
     </ProjectReference>
+    <!-- Package the bare-csproj example into baremod_1.0.0.zip without copying
+    BareMod.dll into StoryTest's test output folder so ExternalModsTest can load
+    it purely as an external .zip mod. -->
+    <ProjectReference Include="../examples/bare-csproj/zip/zip.csproj">
+      <Targets>Package</Targets>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- Record the packaged bare-csproj zip path in assembly metadata using
+  built-in MSBuild properties so ExternalModsTest finds baremod_1.0.0.zip
+  across Debug/Release builds and working directories without copying the zip
+  or BareMod.dll into test/bin/. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="BareModZipPath"
+                      Value="$(MSBuildThisFileDirectory)../examples/bare-csproj/zip/bin/$(Configuration)/$(TargetFramework)/baremod_1.0.0.zip" />
   </ItemGroup>
 </Project>

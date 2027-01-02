@@ -1,8 +1,10 @@
 using System.IO.Compression;
+using System.Reflection;
 
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
+using Vintagestory.API.MathTools;
 
 namespace Delightful.StoryTest.Test;
 
@@ -33,6 +35,60 @@ public class ExternalModsTest {
     Assert.IsNotNull(widget);
     Assert.AreEqual(32, widget.MaxStackSize);
     Assert.AreEqual("External Widget", Lang.Get("extcontent:item-widget"));
+  }
+
+  [TestMethod]
+  public void LoadsExternalCodeZipModWithModInfoAttributeOnServerAndClient() {
+    string zipPath = GetBareModZipPath();
+    Assert.IsTrue(File.Exists(zipPath),
+                  $"Expected packaged mod zip at '{zipPath}'.");
+    Assert.IsFalse(
+        File.Exists(
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BareMod.dll")),
+        "BareMod.dll must not be copied into StoryTest's test output folder.");
+
+    ServerOptions options = ServerOptions.EmptyWorld();
+    options.AllowedBlockFiles = ["rock.json", "snowlayer.json"];
+    options.AdditionalModPaths.Add(zipPath);
+
+    using (TestServer server = new(options)) {
+      Assert.IsEmpty(server.Logger.Errors,
+                     "Unexpected server errors:\n" +
+                         string.Join("\n", server.Logger.Errors));
+      AssertBareModSystemStartedOnServer(server);
+
+      Item coin = server.World.GetItem(new AssetLocation("baremod:luckycoin"));
+      Assert.IsNotNull(coin);
+      Assert.AreEqual(64, coin.MaxStackSize);
+
+      server.FillBlocks(new Cuboidi(4, 1, 4, 7, 2, 5), "game:rock-granite");
+
+      using TestClient client = new(
+          server,
+          new ClientOptions { PlayerName = "tester", PlayerUid = "uid-tester",
+                              SpawnPosition = new Vec3d(4.5, 2.0, 4.5) });
+
+      Assert.IsEmpty(client.Logger.Errors,
+                     "Unexpected client errors:\n" +
+                         string.Join("\n", client.Logger.Errors));
+      Assert.IsTrue(client.Api.ModLoader.IsModEnabled("baremod"));
+      Assert.IsNotNull(
+          client.Api.ModLoader.GetModSystem("BareMod.BareModSystem"));
+      Item clientCoin =
+          client.World.GetItem(new AssetLocation("baremod:luckycoin"));
+      Assert.IsNotNull(clientCoin);
+      Assert.AreEqual(64, clientCoin.MaxStackSize);
+    }
+
+    // Loading the same external code .zip again in a subsequent TestServer
+    // should also succeed cleanly.
+    ServerOptions secondOptions = ServerOptions.AssetsOnly();
+    secondOptions.AdditionalModPaths.Add(zipPath);
+    using TestServer secondServer = new(secondOptions);
+    Assert.IsEmpty(secondServer.Logger.Errors,
+                   "Unexpected second server errors:\n" +
+                       string.Join("\n", secondServer.Logger.Errors));
+    AssertBareModSystemStartedOnServer(secondServer);
   }
 
   [TestMethod]
@@ -184,6 +240,36 @@ public class ExternalModsTest {
             () => new TestServer(options));
     Assert.Contains("creativebuilding", ex.Message);
     Assert.Contains("LoadCreativeMod", ex.Message);
+  }
+
+  /// <summary>
+  /// Asserts that <c>baremod</c> is enabled on <paramref name="server"/> and
+  /// its <c>BareMod.BareModSystem</c> ran <c>StartServerSide</c>.
+  /// </summary>
+  private static void AssertBareModSystemStartedOnServer(TestServer server) {
+    Assert.IsTrue(server.Api.ModLoader.IsModEnabled("baremod"));
+    ModSystem modSystem =
+        server.Api.ModLoader.GetModSystem("BareMod.BareModSystem");
+    Assert.IsNotNull(modSystem);
+    PropertyInfo startedProp =
+        modSystem.GetType().GetProperty("StartedOnServer");
+    Assert.IsNotNull(startedProp);
+    Assert.IsTrue((bool)startedProp.GetValue(modSystem));
+  }
+
+  /// <summary>
+  /// Resolves the packaged <c>baremod_1.0.0.zip</c> path recorded in this
+  /// test assembly's <c>BareModZipPath</c> metadata.
+  /// </summary>
+  private static string GetBareModZipPath() {
+    foreach (AssemblyMetadataAttribute attr in typeof(ExternalModsTest)
+                 .Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()) {
+      if (attr.Key == "BareModZipPath") {
+        return Path.GetFullPath(attr.Value);
+      }
+    }
+    throw new InvalidOperationException(
+        "Missing BareModZipPath assembly metadata.");
   }
 
   /// <summary>
