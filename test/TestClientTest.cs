@@ -389,9 +389,9 @@ public class TestClientTest {
     Assert.IsGreaterThan(300, rendered.Width);
     Assert.IsGreaterThan(300, rendered.Height);
     AssertTightlyCropped(rendered);
-    // Whole dialog typically has ~9,400 distinct colors (~8,950 from the
-    // textured dialog chrome, swatches, and anti-aliased text alone).
-    Assert.IsGreaterThan(4000, rendered.CountDistinctColors());
+    // Whole dialog typically has ~9,000-9,400 distinct colors on Linux and
+    // ~3,200 on Windows (Cairo's font anti-aliasing differs across platforms).
+    Assert.IsGreaterThan(2000, rendered.CountDistinctColors());
 
     // Check the 3D Seraph preview inset directly: the empty inset has only
     // ~30 dark-brown shades vs ~460+ colors when the randomized Seraph renders.
@@ -703,16 +703,16 @@ public class TestClientTest {
         client.RenderDialogToPng(openedDialog, pngPath);
     Assert.IsNotNull(rendered);
     Assert.IsTrue(File.Exists(pngPath), $"Expected PNG at {pngPath}.");
-    // Full layout is 698x567 at GuiScale 1.0 (Character panel alone is
-    // ~415x375), so >650 width verifies the Stats window to the right is
-    // included and >500 height verifies the Environment window below is
-    // included.
+    // Full layout is 698x567 on Linux (698x553 on Windows) at GuiScale 1.0
+    // (Character panel alone is ~415x375), so >650 width verifies the Stats
+    // window to the right is included and >500 height verifies the Environment
+    // window below is included.
     Assert.IsGreaterThan(650, rendered.Width);
     Assert.IsGreaterThan(500, rendered.Height);
     AssertTightlyCropped(rendered);
-    // Whole dialog typically has ~12,400 distinct colors (~11,800 from the
-    // textured dialog chrome, anti-aliased text, and clothing icons alone).
-    Assert.IsGreaterThan(5000, rendered.CountDistinctColors());
+    // Whole dialog typically has ~12,400 distinct colors on Linux and ~4,400
+    // on Windows (Cairo's font anti-aliasing differs across platforms).
+    Assert.IsGreaterThan(2500, rendered.CountDistinctColors());
 
     // Check the 3D Seraph preview inset directly: the Seraph adds only ~660
     // unique colors to the whole dialog, whereas inside its inset

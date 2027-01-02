@@ -21,6 +21,15 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 - **Headless client for gameplay, block meshes, and dialogs (`TestClient`)**: Attaches Vintage Story's real client code to a test server with no game window or monitor required. Graphics render offscreen (into memory rather than a monitor) on the host graphics card, or fall back to CPU rendering on graphics-less continuous integration (CI) servers. In asset-only tests, it loads block shapes and combined texture sheets so mods can verify tessellated mesh data (`MeshData`), overlays, and face texture coordinates. In world tests, it connects a player in memory to sync chunks and inventories, right-click blocks/entities/held items, and render opened dialogs to PNG images.
 - **No game window, no login, no internet required**: StoryTest never opens a graphical window, checks a Vintage Story account login, or contacts ModDB. Tests therefore run quietly in the background during development and work offline. They also pass on automated CI build servers (such as GitHub Actions) with no graphics card or stored credentials.
 
+### Supported Vintage Story Versions
+
+StoryTest 1.0.0 targets .NET 10 (`net10.0`) and is tested on:
+
+- **Linux** with Vintage Story **1.22.7**
+- **Windows** with Vintage Story **1.22.8**
+
+Because StoryTest interacts with internal Vintage Story engine classes (not only public `VintagestoryAPI` interfaces), other minor or major Vintage Story releases are not guaranteed to work without updates. Other 1.22.x patch releases should work as long as Vintage Story's internal types stay compatible. macOS has not been tested.
+
 ### Mods Using StoryTest
 
 - [Gourmand](https://mods.vintagestory.at/show/mod/14390) — tests food items, cooking recipes, collectible behaviors, and mod systems.
@@ -84,7 +93,7 @@ Two isolation concepts explain the timing rows below.
 
 All timings below were measured on the same Linux workstation against Vintage Story v1.22.7 (`--no-build` after initial compile) using an identical minimal test placing `game:rock-granite` and reading it back.
 
-| Dimension | StoryTest | Atlas (0.13.1–0.17) | VinTest (0.1.0) |
+| Dimension | StoryTest (1.0.0) | Atlas (0.13.1–0.17) | VinTest (0.1.0) |
 | --- | --- | --- | --- |
 | **Execution model** | Selective in-process `ServerMain` | Full in-process headless `ServerMain` | Full out-of-process Vintage Story GUI client |
 | **Test framework** | Any .NET runner (MSTest, xUnit, NUnit) | xUnit v2 (`dotnet test`) or `atlas` CLI | Custom runner + `VinTest.Cake` + VS Code ext |
