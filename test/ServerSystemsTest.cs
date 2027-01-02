@@ -13,9 +13,7 @@ public class ServerSystemsTest {
   private static TextCommandResult ExecuteConsoleCommand(TestServer server,
                                                          string command) {
     TextCommandResult captured = null;
-    Caller consoleCaller =
-        new() { Type = EnumCallerType.Console, CallerRole = "admin",
-                CallerPrivileges = ["*"], FromChatGroupId = 0 };
+    Caller consoleCaller = Caller.FromConsole();
     server.Api.ChatCommands.ExecuteUnparsed(
         command, new TextCommandCallingArgs { Caller = consoleCaller },
         (TextCommandResult result) => captured = result);
@@ -248,16 +246,15 @@ public class ServerSystemsTest {
 
     // Exercise ServerySystemPlayerGroups with the connected player as caller.
     TextCommandResult groupRes = null;
-    server.Api.ChatCommands.Execute(
-        "group",
-        new TextCommandCallingArgs {
-          Caller =
-              new Caller { Type = EnumCallerType.Player, Player = player,
-                           CallerPrivileges = player.Privileges,
-                           CallerRole = player.Role.Code, FromChatGroupId = 0 },
-          RawArgs = new CmdArgs("create builders"),
-        },
-        (TextCommandResult r) => groupRes = r);
+    Caller playerCaller = Caller.FromPlayer(player, fromChatGroupId: 0,
+                                            privileges: player.Privileges);
+    playerCaller.CallerRole = player.Role.Code;
+    server.Api.ChatCommands.Execute("group",
+                                    new TextCommandCallingArgs {
+                                      Caller = playerCaller,
+                                      RawArgs = new CmdArgs("create builders"),
+                                    },
+                                    (TextCommandResult r) => groupRes = r);
     Assert.IsNotNull(groupRes);
     Assert.AreEqual(EnumCommandStatus.Success, groupRes.Status,
                     groupRes.StatusMessage);
