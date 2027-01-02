@@ -154,9 +154,9 @@ public class ServerTiersTest {
     Assert.HasCount(34, server.Systems);
     Assert.DoesNotContain(s => s is ServerSystemUpnp, server.Systems);
 
-    // All 125 built-in ModSystems load (VSEssentials, VSSurvivalMod, and
+    // All 139 built-in ModSystems load (VSEssentials, VSSurvivalMod, and
     // VSCreativeMod).
-    Assert.HasCount(125, server.Api.ModLoader.Systems);
+    Assert.HasCount(139, server.Api.ModLoader.Systems);
     Assert.IsTrue(server.Api.ModLoader.IsModSystemEnabled(
         "Vintagestory.ServerMods.WorldEdit.WorldEdit"));
     Assert.IsTrue(server.Api.ModLoader.IsModSystemEnabled(

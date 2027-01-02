@@ -255,7 +255,7 @@ public class ServerOptions {
   /// Tier 3 (<paramref name="allowByDefault"/> = <c>false</c>) and Tier 4
   /// (<paramref name="allowByDefault"/> = <c>true</c>) preset with all 32
   /// safe core server systems (excluding only <see cref="ServerSystemUpnp"/>)
-  /// and all 125 built-in server mod systems from <c>VSEssentials</c>,
+  /// and all 139 built-in server mod systems from <c>VSEssentials</c>,
   /// <c>VSSurvivalMod</c>, and <c>VSCreativeMod</c>, generating real creative
   /// superflat terrain (<c>rock-claystone</c>, <c>soil-medium-none</c>,
   /// <c>soil-medium-normal</c>).
@@ -284,12 +284,13 @@ public class ServerOptions {
       options.AllowedBlockFiles = [
         // Superflat worldgen and terrain layers.
         "rock.json", "soil.json", "snowlayer.json", "snowblock.json",
-        "glacierice.json", "packedglacierice.json", "tallgrass.json",
-        "muddygravel.json",
-        // Companions preventing missing-drop, BlockLakeIce, and ArtPigment
-        // startup warnings (or NullReferenceException on water-still-7).
-        "glacierice-meltable.json", "water.json", "full-plain.json",
-        "full-colored.json", "caveart.json"
+        "snowblock-meltable.json", "glacierice.json", "packedglacierice.json",
+        "tallgrass.json", "muddygravel.json",
+        // Companions preventing missing-drop, BlockLakeIce, ArtPigment, and
+        // ModSystemFireFromLightning startup errors/warnings (or
+        // NullReferenceException on water-still-7).
+        "fire.json", "glacierice-meltable.json", "water.json",
+        "full-plain.json", "full-colored.json", "caveart.json"
       ];
       options.AllowedItemFiles = [
         // Direct block drops from tallgrass and rock.
@@ -318,7 +319,7 @@ public class ServerOptions {
   /// Tier 5 preset that boots a full in-memory Vintage Story server with
   /// standard survival world generation (<c>WorldType = "standard"</c>,
   /// <c>PlayStyle = "surviveandbuild"</c>), all 32 safe core server systems
-  /// (excluding only <see cref="ServerSystemUpnp"/>), all 125 built-in server
+  /// (excluding only <see cref="ServerSystemUpnp"/>), all 139 built-in server
   /// mod systems, all vanilla assets (<see cref="DisallowByDefault"/> =
   /// false), and <c>Lang.Load</c> localization. Uses <paramref name="seed"/>
   /// so generated terrain is deterministic across runs.
