@@ -244,7 +244,5 @@ public class FakeGameDbConnection : IGameDbConnection {
     GameSaved?.Invoke();
   }
 
-  public void UpgradeToWriteAccess() { throw new NotImplementedException(); }
-
   public void Vacuum() { throw new NotImplementedException(); }
 }

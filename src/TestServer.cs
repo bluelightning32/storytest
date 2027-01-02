@@ -139,13 +139,12 @@ public class TestServer : IDisposable {
   /// (queued on <see cref="TyronThreadPool"/> during launch) to finish running.
   /// </summary>
   internal void WaitForServerAssetsPacket() {
-    // WaitOnBuildServerAssetsPacket() alone is not enough when
-    // isDedicatedServer is false: it returns as soon as
-    // serverAssetsPacket.packet is assigned, before
-    // BuildServerAssetsPacket finishes CreatePacketIdentification,
-    // DummyNetConnection.SendServerPacketDirectly, and Logger.VerboseDebug.
+    // WaitOnBuildServerAssetsPacket() returns as soon as serverAssetsPacket is
+    // published under serverAssetsPacketLock, just before
+    // BuildServerAssetsPacket logs its final VerboseDebug message and exits.
     // Poll TyronThreadPool.Inst.RunningTasks until "serverassetspacket"
-    // finishes running.
+    // finishes so it cannot log into a disposed server or overlap TestClient
+    // startup.
     Server.WaitOnBuildServerAssetsPacket();
     Stopwatch packetWait = Stopwatch.StartNew();
     while (packetWait.ElapsedMilliseconds < 5000 &&
@@ -249,6 +248,10 @@ public class TestServer : IDisposable {
       foreach (ServerThread threadLoop in Server.ServerThreadLoops) {
         threadLoop.ShutDown();
       }
+      // Mirrors ServerMain.Stop() closing the game database so
+      // FakeGameDbConnection is disposed even when StartServerThreads is false
+      // (and ServerThreadLoops was cleared before Shutdown).
+      Server.ChunkThread?.GameDatabase?.CloseConnection();
 
       // Mirrors ServerMain.Stop entering Exit so Server.DidExit() becomes true.
       Server.EnterRunPhase(EnumServerRunPhase.Exit);
@@ -638,8 +641,9 @@ public class TestServer : IDisposable {
   /// <see cref="ServerSystemBlockSimulation"/> or <c>ServerSystemCalendar</c>.
   /// In real Vintage Story (and in all default StoryTest tiers),
   /// <c>ServerSystemBlockSimulation.OnBeginModsAndConfigReady</c> calls
-  /// <c>OnLoadedNative</c> and <c>ServerSystemCalendar.OnBeginConfiguration</c>
-  /// constructs <c>GameWorldCalendar</c>, so both blocks below are skipped.
+  /// <c>OnLoadedNative</c> and
+  /// <c>ServerSystemCalendar.OnBeginModsAndConfigReady</c> constructs
+  /// <c>GameWorldCalendar</c>, so both blocks below are skipped.
   /// </summary>
   private void OnLoadAssetsDone() {
     ServerCoreAPI api = (ServerCoreAPI)Server.Api;

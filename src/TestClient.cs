@@ -44,18 +44,17 @@ public class TestClient : IDisposable {
   // !ScreenManager.Platform.IsShuttingDown without null-checking
   // ScreenManager.Platform.
   //
-  // Even after a clean ClientMain.DestroyGameSession(), undisposed VAOs remain
-  // because Vintage Story itself allocates some it never disposes (for example,
-  // BlendedTextureManager.rotatedQuads, uploaded in ClientMain's constructor
-  // with no Dispose() method), and mods or tests can also drop a MeshRef
-  // without disposing it. Real Vintage Story never nulls ScreenManager.Platform
-  // on exit (it sets IsShuttingDown = true and terminates the process). In a
-  // long-lived test process, setting ScreenManager.Platform = null crashes the
-  // GC finalizer thread with an unhandled NullReferenceException when those
-  // VAOs finalize, while leaving the real FakeClientPlatform attached would pin
-  // the disposed client's AssetManager, logger, and window in memory. This
-  // empty IsShuttingDown = true sentinel satisfies ~VAO() while letting the
-  // disposed client be garbage-collected.
+  // Even after a clean ClientMain.DestroyGameSession(), undisposed VAOs can
+  // remain whenever a mod, test, partial-startup failure, or engine code path
+  // drops a MeshRef without disposing it. Real Vintage Story never nulls
+  // ScreenManager.Platform on exit (it sets IsShuttingDown = true and
+  // terminates the process). In a long-lived test process, setting
+  // ScreenManager.Platform = null crashes the GC finalizer thread with an
+  // unhandled NullReferenceException when those VAOs finalize, while leaving
+  // the real FakeClientPlatform attached would pin the disposed client's
+  // AssetManager, logger, and window in memory. This empty IsShuttingDown =
+  // true sentinel satisfies ~VAO() while letting the disposed client be
+  // garbage-collected.
   private static readonly ClientPlatformAbstract ShuttingDownPlatformSentinel =
       ClientPlatformWindowsExtensions.CreateShuttingDownSentinel();
 
@@ -371,9 +370,10 @@ public class TestClient : IDisposable {
         newSystems.Add(system);
         if (system is SystemSoundEngine) {
           // Keep SystemSoundEngine so its real OnBlockTexturesLoaded() loads
-          // sounds/soundconfig.json, while unregistering its reverb-scanning
-          // tick listeners (TyronThreadPool scanReverbnessOffthread) and
-          // Before audio-listener renderer below.
+          // sounds/soundconfig.json, while unregistering its tick listeners
+          // (active-sound updates, reverb room scanning, and OpenAL audio
+          // device polling) and its EnumRenderStage.Before renderer (which
+          // updates the 3D audio listener position each frame) below.
           excludedTargets.Add(system);
         } else if (system is SystemRenderEntities renderEntities) {
           _renderEntities = renderEntities;
@@ -489,7 +489,7 @@ public class TestClient : IDisposable {
   SimulateGuiScreenConnectingToServer(MockNetConnection connection) {
     if (Options.SkipCharacterCreation) {
       // Set the "createCharacter" moddata flag checked by
-      // CharacterSystem.OnPlayerNowPlaying before joining so it sends
+      // CharacterSystem.Event_PlayerJoinServer before joining so it sends
       // DidSelect = true instead of opening GuiDialogCreateCharacter and
       // pausing the game.
       ServerPlayer existingOrNew =

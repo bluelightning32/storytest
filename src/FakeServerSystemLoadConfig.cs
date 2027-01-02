@@ -28,7 +28,13 @@ public class FakeServerSystemLoadConfig(ServerMain server)
     if (_server.Config.Roles == null || _server.Config.Roles.Count == 0) {
       _server.Config.InitializeRoles();
     }
+    SetRuntimeAntiAbuseLevel(_server);
+    _server.Config.onPasswordChanged += SetRuntimeAntiAbuseLevel;
+    _server.Config.onWhitelistmodeChanged += SetRuntimeAntiAbuseLevel;
+    _server.Config.onAntiAbuseChanged += SetRuntimeAntiAbuseLevel;
   }
+
+  private void SetRuntimeAntiAbuseLevel() { SetRuntimeAntiAbuseLevel(_server); }
 
   public override void OnServerTick(float dt) {
     _server.ConfigNeedsSaving = false;
