@@ -14,7 +14,7 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 ## What StoryTest Offers
 
 - **Real Vintage Story server code (selective subset)**: Boots Vintage Story's real server classes rather than mocks. By default, it enables 32 of 33 safe core server subsystems, replacing 4 with test-friendly fakes and excluding only network port-forwarding. Five tier presets span from fast asset-only tests (`AssetsOnly()`) and empty worlds (`EmptyWorld()`) to superflat (`SuperflatWorld(false)`, `SuperflatWorld(true)`) and full survival worlds (`StandardWorld(seed)`). All presets run alongside `VSEssentials`, `VSSurvivalMod`, optional `VSCreativeMod`, and the mod under test.
-- **Allowlisted vanilla assets — speed vs. explicit setup**: Every asset belonging to the mod under test loads automatically, while vanilla survival assets stay excluded unless listed by filename. Skipping ~14,000 unneeded vanilla blocks and ~4,400 items speeds up startup by 10× or more. Because vanilla assets are excluded by default, each test lists any vanilla blocks, items, or recipes it uses. Keep in mind that vanilla blocks often reference companion items or systems, so loading broad vanilla block sets without their companions can cause unrelated startup errors.
+- **Allowlisted vanilla assets — speed vs. explicit setup**: Every asset belonging to the mod under test loads automatically, while vanilla survival assets stay excluded unless listed by filename. Skipping ~15,100 unneeded vanilla blocks and ~5,100 items speeds up startup by 10× or more. Because vanilla assets are excluded by default, each test lists any vanilla blocks, items, or recipes it uses. Keep in mind that vanilla blocks often reference companion items or systems, so loading broad vanilla block sets without their companions can cause unrelated startup errors.
 - **In-memory worlds with deterministic chunk loading**: World saves stay strictly in memory rather than modifying real Vintage Story save files on disk, so each test starts clean. Tests can pause background chunk loading and trigger chunk loads or saves synchronously on demand, avoiding flaky `Thread.Sleep` waits.
 - **Works with any .NET test framework**: StoryTest is a plain .NET library that drops into MSTest, xUnit, or NUnit inside `dotnet test` and IDE test explorers. It captures logs in memory via `TestLogger` with optional output forwarding to any .NET test runner. Unlike Atlas (which requires xUnit v2 or its standalone CLI) or VinTest (which uses a custom in-game runner outside `dotnet test`), mod authors keep whichever .NET test framework they already use.
 - **Skip slow worldgen tests on demand**: Pass `-e STORYTEST_MAX_TIER=2` to `dotnet test` (or set `ServerOptions.MaxTier` in code) to skip slow world-generation tests (Tiers 3–5) during quick local runs. Copying StoryTest's [test.sh](test.sh) helper adds a `--max-tier 2` shorthand. Skipped tests exit before booting Vintage Story and still appear as **Skipped** in MSTest, NUnit, TUnit, and xUnit v3 test reports.
@@ -23,12 +23,12 @@ StoryTest runs Vintage Story mod tests inside standard .NET unit-test runners wi
 
 ### Supported Vintage Story Versions
 
-StoryTest 1.0.0 targets .NET 10 (`net10.0`) and is tested on:
+StoryTest 1.1.0 targets .NET 10 (`net10.0`) and is tested on:
 
-- **Linux** with Vintage Story **1.22.7**
-- **Windows** with Vintage Story **1.22.8**
+- **Linux** with Vintage Story **1.23.0-rc.1**
+- **Windows** with Vintage Story **1.23.0-rc.1**
 
-Because StoryTest interacts with internal Vintage Story engine classes (not only public `VintagestoryAPI` interfaces), other minor or major Vintage Story releases are not guaranteed to work without updates. Other 1.22.x patch releases should work as long as Vintage Story's internal types stay compatible. macOS has not been tested.
+Because StoryTest interacts with internal Vintage Story engine classes (not only public `VintagestoryAPI` interfaces), other minor or major Vintage Story releases are not guaranteed to work without updates. Other 1.23.x releases should work as long as Vintage Story's internal types stay compatible. For Vintage Story 1.22.x, use StoryTest `v1.0.0`. macOS has not been tested.
 
 ### Mods Using StoryTest
 
@@ -91,16 +91,16 @@ Two isolation concepts explain the timing rows below.
 - **Fresh server boot**: Starting a brand-new server from scratch so tests share zero world or mod state.
 - **Resetting a shared server**: Keeping one already-booted server alive across several tests and reverting world edits between them instead of rebooting.
 
-All timings below were measured on the same Linux workstation against Vintage Story v1.22.7 (`--no-build` after initial compile) using an identical minimal test placing `game:rock-granite` and reading it back.
+The three-way comparison below was measured on the same Linux workstation against Vintage Story v1.22.7 (`--no-build` after initial compile) using an identical minimal test placing `game:rock-granite` and reading it back. StoryTest 1.1.0 on Vintage Story v1.23.0-rc.1 was re-measured on the same workstation with comparable or slightly faster results (1.82 s VSTest / 2.52–2.53 s wall; see [tier timings](docs/architecture.md#measured-cold-vs-warm-startup-timings)).
 
-| Dimension | StoryTest (1.0.0) | Atlas (0.13.1–0.17) | VinTest (0.1.0) |
+| Dimension | StoryTest (1.1.0) | Atlas (0.13.1–0.17) | VinTest (0.1.0) |
 | --- | --- | --- | --- |
 | **Execution model** | Selective in-process `ServerMain` | Full in-process headless `ServerMain` | Full out-of-process Vintage Story GUI client |
 | **Test framework** | Any .NET runner (MSTest, xUnit, NUnit) | xUnit v2 (`dotnet test`) or `atlas` CLI | Custom runner + `VinTest.Cake` + VS Code ext |
 | **Vanilla assets loaded** | Filename allowlist by default (Tiers 1–3); optional all vanilla (Tiers 4–5) | All vanilla (~14,089 blocks, 4,468 items) | All vanilla + client shapes, textures, shaders |
-| **1 minimal test (test body / wall)** | 1.63–1.92 s VSTest / 2.61–2.91 s wall | 51 ms body / 12.90 s wall (12.25 s VSTest) | 6–9 ms body / 23.74 s wall (20.34 s at 0 ms delay; 26.53 s new world) |
-| **Fresh server boot** | Filtered tiers: ~0.1–0.7 s warm (~0.7–2.0 s cold); unfiltered Tiers 4–5: ~6–14 s warm (~12–23 s cold) — see [tier timings](docs/architecture.md#measured-cold-vs-warm-startup-timings) | ~11.5 s (`FreshWorld` or new class) | ~20–24 s full client + server relaunch |
-| **Resetting a shared server** | Rarely needed (~0.1–0.7 s warm fresh boot in filtered tiers) | `RollbackWorld`: ~0.23–0.26 s snapshot restore | Copies backup `.vcdbs.orig` before relaunch |
+| **1 minimal test (test body / wall)** | 1.82 s VSTest / 2.52–2.53 s wall (1.23.0-rc.1); 1.63–1.92 s / 2.61–2.91 s (1.22.7) | 51 ms body / 12.90 s wall (12.25 s VSTest) | 6–9 ms body / 23.74 s wall (20.34 s at 0 ms delay; 26.53 s new world) |
+| **Fresh server boot** | Filtered tiers: ~0.07–0.67 s warm (~0.8–2.2 s cold); unfiltered Tiers 4–5: ~5.6–12.3 s warm (~12–21 s cold) — see [tier timings](docs/architecture.md#measured-cold-vs-warm-startup-timings) | ~11.5 s (`FreshWorld` or new class) | ~20–24 s full client + server relaunch |
+| **Resetting a shared server** | Rarely needed (~0.07–0.67 s warm fresh boot in filtered tiers) | `RollbackWorld`: ~0.23–0.26 s snapshot restore | Copies backup `.vcdbs.orig` before relaunch |
 | **Headless / offline CI** | Yes (no display, no login) | Yes (no display, no login) | No (needs display/OpenGL + cached VS login) |
 | **Code coverage** | Yes (Coverlet via `dotnet test --collect`) | Yes (Coverlet via `dotnet test --collect`) | No built-in runner coverage (runs outside `dotnet test`) |
 | **Client coverage** | Headless `TestClient` (block mesh tessellation (`MeshData`), combined texture sheets, in-memory world/inventory sync, right-click interactions, and offscreen PNG dialog rendering—no 3D world rendering) | Decoded server-to-client observation tools (`ITestPlayer.Client`); no client process or client mod code | Full real client (3D graphics, GUI, audio, client mods) |
