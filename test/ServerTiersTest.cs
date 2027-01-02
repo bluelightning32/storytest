@@ -4,6 +4,7 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using Vintagestory.API.Server;
 using Vintagestory.Essentials;
 using Vintagestory.GameContent;
 using Vintagestory.Server;
@@ -52,6 +53,74 @@ public class ServerTiersTest {
     Assert.IsNull(server.Server.mapMiddleSpawnPos);
     Assert.IsNull(server.Api.WorldManager.SaveGame.DefaultSpawn);
     Assert.IsEmpty(server.Api.WorldManager.AllLoadedChunks);
+  }
+
+  [TestMethod]
+  public void AssetsOnlyTierConnectPlayerCreatesInventoriesAndTicksCleanly() {
+    ServerOptions options = ServerOptions.AssetsOnly();
+    options.AllowedBlockFiles = ["rock.json"];
+    options.AllowedItemFiles = ["stone.json"];
+
+    using TestServer server = new(options);
+
+    Assert.IsEmpty(server.Server.Serverthreads);
+    Assert.IsEmpty(server.Server.ServerThreadLoops);
+    Assert.IsFalse(server.SupportsConnectedClient());
+    Assert.Contains(s => s.GetType().Name == "ServerSystemInventory",
+                    server.Systems);
+
+    // Filtered Tier 1 startup logs expected missing-asset warnings (such as
+    // CharacterSystem's un-allowlisted clothes and rock/stone companion drops).
+    // Snapshot the count so we can assert ConnectPlayer + StepTicks add none.
+    int warningsBeforeJoin = server.Logger.Warnings.Count;
+    ServerPlayer player =
+        server.ConnectPlayer("tester", "uid-tester", new Vec3d(4.5, 2.0, 4.5));
+
+    Assert.AreEqual(EnumClientState.Playing, player.ConnectionState);
+    Assert.IsGreaterThanOrEqualTo(7, player.InventoryManager.Inventories.Count);
+    Assert.IsNotNull(player.InventoryManager.GetOwnInventory("character"));
+    Assert.IsNotNull(player.InventoryManager.GetHotbarInventory());
+    Assert.IsNotNull(player.InventoryManager.GetOwnInventory("backpack"));
+
+    Block granite =
+        server.World.GetBlock(new AssetLocation("game:rock-granite"));
+    Assert.IsTrue(
+        player.InventoryManager.TryGiveItemstack(new ItemStack(granite, 2)));
+    ItemSlot hotbarSlot0 = player.InventoryManager.GetHotbarInventory()[0];
+    Assert.AreEqual(2, hotbarSlot0.StackSize);
+    Assert.AreEqual(granite.Code, hotbarSlot0.Itemstack?.Collectible?.Code);
+
+    // Exercises ServerSystemInventory tick listeners and verifies excluded
+    // ServerUdpNetwork.physicsManager's tick listener was unregistered.
+    server.StepTicks(5);
+
+    Assert.IsEmpty(server.Logger.Errors,
+                   "AssetsOnly ConnectPlayer logged errors:\n" +
+                       string.Join("\n", server.Logger.Errors));
+    Assert.IsEmpty(
+        server.Logger.Warnings.Skip(warningsBeforeJoin),
+        "AssetsOnly ConnectPlayer logged warnings:\n" +
+            string.Join("\n", server.Logger.Warnings.Skip(warningsBeforeJoin)));
+
+    server.DisconnectPlayer(player);
+    Assert.AreEqual(EnumClientState.Offline, player.ConnectionState);
+    Assert.IsNull(player.Client);
+
+    // Reconnect at y == 0 to verify spawn clamping and repeat join handling.
+    ServerPlayer reconnected =
+        server.ConnectPlayer("tester", "uid-tester", new Vec3d(5.5, 0.0, 5.5));
+    server.StepTicks(2);
+    server.DisconnectPlayer(reconnected);
+
+    Assert.IsEmpty(server.Logger.Errors,
+                   "AssetsOnly reconnect logged errors:\n" +
+                       string.Join("\n", server.Logger.Errors));
+    // DisconnectPlayer logs an expected unloaded-chunk warning on Tier 1, so
+    // check specifically that reconnect triggered no missing-inventory warning.
+    Assert.DoesNotContain(
+        w => w.Contains("character", StringComparison.OrdinalIgnoreCase) ||
+             w.Contains("Failed to get", StringComparison.OrdinalIgnoreCase),
+        server.Logger.Warnings.Skip(warningsBeforeJoin));
   }
 
   [TestMethod]

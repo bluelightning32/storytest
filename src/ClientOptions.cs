@@ -92,7 +92,8 @@ public class ClientOptions {
   /// Setting <c>true</c> on Tier 1 throws
   /// <see cref="InvalidOperationException"/> because Tier 1 excludes the server
   /// chunk and entity-simulation systems (<c>ServerSystemSupplyChunks</c>,
-  /// <c>ServerSystemEntitySimulation</c>) required for player join.</para>
+  /// <c>ServerSystemEntitySimulation</c>) required for connected TestClient
+  /// sessions.</para>
   /// </summary>
   public bool? ConnectPlayer = null;
 

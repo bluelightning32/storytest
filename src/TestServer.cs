@@ -167,9 +167,11 @@ public class TestServer : IDisposable {
   /// <summary>
   /// Returns whether this server has both <c>ServerSystemSupplyChunks</c> and
   /// <see cref="ServerSystemEntitySimulation"/>; used by <c>TestClient</c> to
-  /// choose connected loopback mode vs. assets-only mode.
+  /// choose connected loopback mode vs. assets-only mode (distinct from
+  /// server-only <see cref="ConnectPlayer(string, string, Vec3d)"/>, which also
+  /// works on Tier 1).
   /// </summary>
-  internal bool CanConnectPlayers() {
+  internal bool SupportsConnectedClient() {
     bool hasSupplyChunks = false;
     bool hasEntitySim = false;
     foreach (ServerSystem system in Server.Systems) {
@@ -377,6 +379,16 @@ public class TestServer : IDisposable {
     // when spawnRadius > 0 or the default spawn chunk is unloaded (always true
     // in Tier 2 EmptyWorld), it enqueues an async chunk load on fastChunkQueue
     // and returns without calling SpawnEntity.
+    // ServerMain.HandleRequestJoin -> BroadcastPlayerData -> GetSpawnPosition
+    // falls back to SaveGameData.DefaultSpawn ?? mapMiddleSpawnPos and throws
+    // NullReferenceException when both are null (as in Tier 1 AssetsOnly, where
+    // ServerSystemSupplyChunks is excluded). Clamp y >= 1 so
+    // EntityPosFromSpawnPos does not query unloaded terrain height.
+    if (Api.WorldManager.SaveGame.DefaultSpawn == null &&
+        Server.mapMiddleSpawnPos == null) {
+      Server.mapMiddleSpawnPos = new PlayerSpawnPos(
+          (int)position.X, Math.Max(1, (int)position.Y), (int)position.Z);
+    }
     player.Entity.WatchedAttributes.SetString("playerUID", uid);
     player.Entity.Pos.SetPos(position);
     Server.SpawnEntity(player.Entity);
@@ -530,6 +542,17 @@ public class TestServer : IDisposable {
         // NoOpServerSystem prevents systems after HeartbeatSystem from running
         // OnBeginInitialization in the in-flight loop, while assigning the
         // filtered array below prevents them from running in later phases.
+        if (originalSystems[i] is ServerUdpNetwork udpNetwork) {
+          // ServerUdpNetwork constructs PhysicsManager in its constructor,
+          // which immediately registers PhysicsManager.ServerTick as a game
+          // tick listener. When ServerUdpNetwork is excluded (such as in Tier 1
+          // AssetsOnly), OnBeginInitialization never runs
+          // physicsManager.Init(), leaving physicsManager.es null and crashing
+          // StepTicks() once any entity (such as a connected player) is
+          // spawned. Disposing physicsManager unregisters that listener
+          // cleanly.
+          udpNetwork.physicsManager?.Dispose();
+        }
         ReplaceChunkThreadSystemWithNoOp(originalSystems[i]);
         originalSystems[i] = new NoOpServerSystem(Server);
       }
