@@ -51,16 +51,18 @@ internal class FakeClientSystemModHandler : SystemModHandler {
 #pragma warning restore IDE0290
 
   public override void OnServerIdentificationReceived() {
-    string testOutputDir = AppDomain.CurrentDomain.BaseDirectory;
-    _loader = ModLoaderHelper.CreateModLoader(_client.api, _vsPath,
-                                              testOutputDir, traceLog: false,
+    ModLoaderHelper.ModLoadOptions loadOptions =
+        new(_vsPath, AppDomain.CurrentDomain.BaseDirectory,
+            _serverOptions.LoadCreativeMod, TraceLog: false,
+            ModLoaderHelper.ParseAdditionalModPaths(
+                _serverOptions.AdditionalModPaths));
+    _loader = ModLoaderHelper.CreateModLoader(_client.api, loadOptions,
                                               logSkippedSearchPath: false);
     _client.api.MutableModLoader = _loader;
     this.Loader = _loader;
 
     ModLoaderHelper.LoadAndFilterMods(
-        _loader, EnumAppSide.Client, _client.Logger, _vsPath, testOutputDir,
-        _serverOptions.LoadCreativeMod,
+        _loader, _client.api, loadOptions,
         systemType =>
             _clientOptions.IsModSystemAllowed(systemType, _serverOptions));
     _client.textureSize = _loader.TextureSize;

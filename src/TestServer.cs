@@ -77,6 +77,13 @@ public class TestServer : IDisposable {
           $"exception ({reason}).");
     }
 
+    // Validate additional mod paths upfront so invalid or missing paths fail
+    // fast before acquiring TestServerScope or booting ServerMain. The parsed
+    // result is discarded because FakeServerSystemModHandler and
+    // FakeClientSystemModHandler re-parse options.AdditionalModPaths when
+    // loading mods.
+    _ = ModLoaderHelper.ParseAdditionalModPaths(options.AdditionalModPaths);
+
     Options = options;
     string vsPath = AddVintageStoryPath.GetValidatedVintageStoryPath();
 

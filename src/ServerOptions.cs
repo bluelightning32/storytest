@@ -87,6 +87,28 @@ public class ServerOptions {
   public string[] AssetOrigins = null;
 
   /// <summary>
+  /// Additional external mod paths loaded by both <see cref="TestServer"/> and
+  /// <see cref="TestClient"/>. StoryTest inspects each path on disk to detect
+  /// how to load it:
+  /// <list type="bullet">
+  /// <item><description>An individual mod file (<c>.zip</c>, <c>.dll</c>, or
+  /// <c>.cs</c>) is loaded directly without loading sibling files in the same
+  /// directory (<c>.zip</c> archives are extracted into StoryTest's temporary
+  /// data folder).</description></item>
+  /// <item><description>A directory containing <c>modinfo.json</c> is loaded
+  /// directly in place as a single mod folder.</description></item>
+  /// <item><description>A directory without <c>modinfo.json</c> is added to
+  /// <see cref="ModLoader"/>'s mod search paths (matching Vintage Story's
+  /// <c>--addModPath</c>).</description></item>
+  /// </list>
+  /// Entries are validated upfront when constructing <see cref="TestServer"/>:
+  /// missing paths throw <see cref="FileNotFoundException"/>, and null,
+  /// whitespace, or unsupported file extensions throw
+  /// <see cref="ArgumentException"/>.
+  /// </summary>
+  public List<string> AdditionalModPaths = [];
+
+  /// <summary>
   /// Base names (filenames without the directory) of block json files that are
   /// allowed to be loaded. The DisallowByDefault variable controls what happens
   /// when this is null.

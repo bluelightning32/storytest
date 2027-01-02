@@ -380,6 +380,16 @@ Each preset configures which built-in `VSEssentials`, `VSSurvivalMod`, and `VSCr
 
 Tests can override individual `ModSystem` types on any preset using `AllowModSystems` and `DenyModSystems` (matched by inheritance; `AllowModSystems` takes precedence over `DenyModSystems`). Maintainers needing lower-level engine subsystem filtering can consult [architecture.md](architecture.md).
 
+### Loading External Mods
+
+Add file or directory paths to `ServerOptions.AdditionalModPaths` to load external mods into both `TestServer` and any paired `TestClient`. StoryTest inspects each path on disk automatically to decide how to load it:
+
+- **Single mod file (`.zip`, `.dll`, or `.cs`)**: Loads only that file, without loading sibling files in the same directory.
+- **Mod folder (a directory containing `modinfo.json`)**: Loads that directory directly in place as a single mod.
+- **Mod search directory (a directory without `modinfo.json`)**: Searches that directory for mods (like Vintage Story's `--addModPath`), loading every mod file and mod folder inside it.
+
+`TestServer` validates every entry before starting Vintage Story, throwing `FileNotFoundException` for missing paths and `ArgumentException` for null, whitespace, or unsupported file extensions. Both content mods and compiled code mods are supported: `.zip` archives are extracted into StoryTest's temporary per-test data directory (never your real Vintage Story cache), while mod folders on disk are read directly in place without copying. If a mod includes `worldconfig.json`, its default world configuration values are applied automatically on new worlds and can be overridden through `ServerOptions.ServerArgs.WorldConfiguration`. See [ExternalModsTest.cs](https://github-link.vercel.app/api?ghUrl=https://github.com/bluelightning32/storytest/blob/main/test/ExternalModsTest.cs) for examples.
+
 ---
 
 ## 7. Inspecting and Forwarding Vintage Story Logs (`TestLogger`)
