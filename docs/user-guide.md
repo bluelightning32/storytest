@@ -21,7 +21,7 @@ Before running StoryTest tests, set the `VINTAGE_STORY` environment variable to 
 The `examples/` directory in this repository contains two complete, runnable minimal mods with StoryTest test suites. Pick the example that matches your mod's project structure:
 
 - **Official template layout ([examples/vsmodtemplate/](../examples/vsmodtemplate/))**: Matches [anegostudios/vsmodtemplate](https://github.com/anegostudios/vsmodtemplate)'s mod project layout (`ModTemplate/ModTemplate.csproj`), compiling to `bin/$(Configuration)/Mods/mod` and marking `modinfo.json` and `assets/**` as `<Content CopyToOutputDirectory="PreserveNewest" />`. It omits `CakeBuild/` (and `build.sh` / `build.ps1`) because Cake only handles release `.zip` packaging and is not needed for StoryTest unit tests. Copy [ExampleMod.Tests/](../examples/vsmodtemplate/ExampleMod.Tests/) beside your mod project folder.
-- **Bare `.csproj` layout ([examples/bare-csproj/](../examples/bare-csproj/))**: Uses MSBuild directly without Cake (matching repositories like Gourmand, with `src/`, `resources/modinfo.json`, `resources/assets/`, and `test/`). Copy [test/](../examples/bare-csproj/test/) beside your `src/` folder.
+- **Bare `.csproj` layout ([examples/bare-csproj/](../examples/bare-csproj/))**: Uses MSBuild directly without Cake (matching repositories like Gourmand, with `src/`, `resources/modinfo.json`, `resources/assets/`, `test/`, and `zip/zip.csproj` for packaging a release `.zip`). Copy [test/](../examples/bare-csproj/test/) beside your `src/` folder.
 
 After copying the matching test project into your mod repository, follow four steps:
 

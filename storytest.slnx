@@ -6,5 +6,6 @@
     <Project Path="examples/vsmodtemplate/ExampleMod.Tests/ExampleMod.Tests.csproj" />
     <Project Path="examples/bare-csproj/src/BareMod.csproj" />
     <Project Path="examples/bare-csproj/test/BareMod.Tests.csproj" />
+    <Project Path="examples/bare-csproj/zip/zip.csproj" />
   </Folder>
 </Solution>
